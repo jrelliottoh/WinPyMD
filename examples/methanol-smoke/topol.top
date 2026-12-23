@@ -1,0 +1,8 @@
+#include "forcefield.itp"
+#include "alcohols.itp"
+
+[ system ]
+Pure TraPPE-UA methanol smoke test
+
+[ molecules ]
+METHANOL  128

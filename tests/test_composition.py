@@ -13,6 +13,11 @@ class CompositionTests(unittest.TestCase):
         self.assertEqual(a + b, 1000)
         self.assertLess(abs(realized - 0.5), 0.02)
 
+    def test_methanol_water_50_weight_percent_counts(self):
+        methanol, water, realized = molecule_counts(0.5, "methanol", "water", 3000)
+        self.assertEqual((methanol, water), (1080, 1920))
+        self.assertLess(abs(realized - 0.5), 0.001)
+
     def test_state_count(self):
         self.assertEqual(len(MIXTURES) * len(TEMPERATURES) * len(WEIGHT_FRACTIONS), 60)
 

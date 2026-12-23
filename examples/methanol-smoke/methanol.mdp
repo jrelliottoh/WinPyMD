@@ -1,0 +1,31 @@
+integrator              = md
+dt                      = 0.002
+nsteps                  = 1000
+
+cutoff-scheme           = Verlet
+nstlist                 = 20
+rlist                   = 0.9
+coulombtype             = PME
+rcoulomb                = 0.9
+vdwtype                 = cut-off
+rvdw                    = 0.9
+DispCorr                = EnerPres
+
+pbc                     = xyz
+constraints             = all-bonds
+constraint_algorithm    = lincs
+continuation            = no
+
+tcoupl                  = v-rescale
+tc-grps                 = System
+tau-t                   = 0.1
+ref-t                   = 300
+pcoupl                  = no
+
+gen-vel                 = yes
+gen-temp                = 300
+gen-seed                = -1
+
+nstxout-compressed      = 250
+nstenergy               = 100
+nstlog                  = 100

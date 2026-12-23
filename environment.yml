@@ -1,0 +1,14 @@
+name: wpg
+
+channels:
+  - conda-forge
+  - nodefaults
+
+dependencies:
+  - python=3.11
+  - numpy
+  - pandas
+  - scipy
+  - matplotlib
+  - pymbar
+  - packmol

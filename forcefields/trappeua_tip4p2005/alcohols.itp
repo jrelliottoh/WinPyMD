@@ -1,0 +1,129 @@
+; TraPPE-UA alcohol topologies.
+; Bonded parameters are explicit; nonbonded parameters are in forcefield.itp.
+; Parameters: Chen, Potoff, and Siepmann, J. Phys. Chem. B 105 (2001) 3093.
+; https://doi.org/10.1021/jp003882x
+
+[ moleculetype ]
+METHANOL  3
+
+[ atoms ]
+; nr  type    resnr  residue   atom  cgnr  charge   mass
+1     CH3_O   1      METHANOL  C1    1     0.265    15.035
+2     OH_O    1      METHANOL  O     1    -0.700    15.9994
+3     OH_H    1      METHANOL  H     1     0.435     1.008
+
+[ bonds ]
+; ai  aj  funct  length (nm)  k (kJ mol^-1 nm^-2)
+1     2   1      0.1430       502416.0
+2     3   1      0.0945       502416.0
+
+[ angles ]
+; ai  aj  ak  funct  angle (deg)  k (kJ mol^-1 rad^-2)
+1     2   3   1      108.5        460.62120
+
+[ moleculetype ]
+ETHANOL  3
+
+[ atoms ]
+; nr  type    resnr  residue  atom  cgnr  charge   mass
+1     CH3_C   1      ETHANOL  C1    1     0.000    15.035
+2     CH2_O   1      ETHANOL  C2    1     0.265    14.027
+3     OH_O    1      ETHANOL  O     1    -0.700    15.9994
+4     OH_H    1      ETHANOL  H     1     0.435     1.008
+
+[ bonds ]
+; ai  aj  funct  length (nm)  k (kJ mol^-1 nm^-2)
+1     2   1      0.1540       502416.0
+2     3   1      0.1430       502416.0
+3     4   1      0.0945       502416.0
+
+[ angles ]
+; ai  aj  ak  funct  angle (deg)  k (kJ mol^-1 rad^-2)
+1     2   3   1      109.47       419.04889
+2     3   4   1      108.5        460.62120
+
+[ dihedrals ]
+; ai  aj  ak  al  funct  RB C0      C1       C2       C3        C4  C5
+1     2   3   4   3      2.82201   2.94307  0.48507 -6.25015   0.0 0.0
+
+[ moleculetype ]
+NBUTANOL  3
+
+[ atoms ]
+; nr  type    resnr  residue   atom  cgnr  charge   mass
+1     CH3_C   1      NBUTANOL  C1    1     0.000    15.035
+2     CH2_C   1      NBUTANOL  C2    1     0.000    14.027
+3     CH2_C   1      NBUTANOL  C3    1     0.000    14.027
+4     CH2_O   1      NBUTANOL  C4    1     0.265    14.027
+5     OH_O    1      NBUTANOL  O     1    -0.700    15.9994
+6     OH_H    1      NBUTANOL  H     1     0.435     1.008
+
+[ bonds ]
+; ai  aj  funct  length (nm)  k (kJ mol^-1 nm^-2)
+1     2   1      0.1540       502416.0
+2     3   1      0.1540       502416.0
+3     4   1      0.1540       502416.0
+4     5   1      0.1430       502416.0
+5     6   1      0.0945       502416.0
+
+[ angles ]
+; ai  aj  ak  funct  angle (deg)  k (kJ mol^-1 rad^-2)
+1     2   3   1      114.0        519.65389
+2     3   4   1      114.0        519.65389
+3     4   5   1      109.47       419.04889
+4     5   6   1      108.5        460.62120
+
+[ dihedrals ]
+; ai  aj  ak  al  funct  RB C0      C1       C2       C3        C4  C5
+1     2   3   4   3      8.39736  16.78632  1.13393 -26.31760   0.0 0.0
+2     3   4   5   3      6.98307  17.73616  0.88699 -25.60622   0.0 0.0
+3     4   5   6   3      2.82201   2.94307  0.48507  -6.25015   0.0 0.0
+
+[ moleculetype ]
+NOCTANOL  3
+
+[ atoms ]
+; nr  type    resnr  residue  atom  cgnr  charge   mass
+1     CH3_C   1      NOCTANOL C1    1     0.000    15.035
+2     CH2_C   1      NOCTANOL C2    1     0.000    14.027
+3     CH2_C   1      NOCTANOL C3    1     0.000    14.027
+4     CH2_C   1      NOCTANOL C4    1     0.000    14.027
+5     CH2_C   1      NOCTANOL C5    1     0.000    14.027
+6     CH2_C   1      NOCTANOL C6    1     0.000    14.027
+7     CH2_C   1      NOCTANOL C7    1     0.000    14.027
+8     CH2_O   1      NOCTANOL C8    1     0.265    14.027
+9     OH_O    1      NOCTANOL O     1    -0.700    15.9994
+10    OH_H    1      NOCTANOL H     1     0.435     1.008
+
+[ bonds ]
+; ai  aj  funct  length (nm)  k (kJ mol^-1 nm^-2)
+1     2   1      0.1540       502416.0
+2     3   1      0.1540       502416.0
+3     4   1      0.1540       502416.0
+4     5   1      0.1540       502416.0
+5     6   1      0.1540       502416.0
+6     7   1      0.1540       502416.0
+7     8   1      0.1540       502416.0
+8     9   1      0.1430       502416.0
+9     10  1      0.0945       502416.0
+
+[ angles ]
+; ai  aj  ak  funct  angle (deg)  k (kJ mol^-1 rad^-2)
+1     2   3   1      114.0        519.65389
+2     3   4   1      114.0        519.65389
+3     4   5   1      114.0        519.65389
+4     5   6   1      114.0        519.65389
+5     6   7   1      114.0        519.65389
+6     7   8   1      114.0        519.65389
+7     8   9   1      109.47       419.04889
+8     9   10  1      108.5        460.62120
+
+[ dihedrals ]
+; ai  aj  ak  al  funct  RB C0      C1       C2       C3        C4  C5
+1     2   3   4   3      8.39736  16.78632  1.13393 -26.31760   0.0 0.0
+2     3   4   5   3      8.39736  16.78632  1.13393 -26.31760   0.0 0.0
+3     4   5   6   3      8.39736  16.78632  1.13393 -26.31760   0.0 0.0
+4     5   6   7   3      8.39736  16.78632  1.13393 -26.31760   0.0 0.0
+5     6   7   8   3      8.39736  16.78632  1.13393 -26.31760   0.0 0.0
+6     7   8   9   3      6.98307  17.73616  0.88699 -25.60622   0.0 0.0
+7     8   9   10  3      2.82201   2.94307  0.48507  -6.25015   0.0 0.0
