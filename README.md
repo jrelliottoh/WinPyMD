@@ -380,10 +380,11 @@ NVT, NPT, and production. They print each results directory and stage log in
 both WSL and Windows Explorer paths. To monitor production from another
 terminal, run `MonitorCurRun.bat` from Command Prompt, or
 `.\MonitorCurRun.bat` from PowerShell, in the repository folder. The script
-selects the most recently created `LiqMix-*` run, finds its replica, waits for
-`prod.log` to appear, then displays recent lines and follows updates. Pressing
-Ctrl+C in the monitoring window stops only the monitor, not the simulation.
-Keep the original simulation terminal open and the laptop awake.
+selects the most recently created `LiqMix-*` or `liquid-batch-*` run, finds its
+replica, waits for `prod.log` to appear, then displays recent lines and follows
+updates. Pressing Ctrl+C in the monitoring window stops only the monitor, not
+the simulation. Keep the original simulation terminal open and the laptop
+awake.
 
 For compatibility, `liquid-run` remains an alias for `LiqMix`, and
 `liquid-production` remains an alias for `liquid-batch`.
