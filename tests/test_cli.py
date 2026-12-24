@@ -236,7 +236,7 @@ class LiquidRunCliTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["threads"], 4)
 
     def test_test_run_prompts_for_kij_in_alcohol_binary_mixture(self):
-        answers = ["test", "", "", "", "", "", "", "", "Y", "-0.03"]
+        answers = ["test", "", "", "", "", "", "", "", "Y", "y", "-0.03"]
         with (
             patch.object(
                 sys,
