@@ -33,20 +33,45 @@ class ParameterState:
 
 
 def prompt_kij_matrix(run_dir: str) -> KijMatrix:
-    _, _, compound, _, _, reference_kij = _replica_metadata(run_dir)
-    if compound.carbon_count is None:
-        raise ValueError("The selected reference compound is not an alcohol")
+    _, metadata, components, _, reference_kij = _replica_metadata(run_dir)
+    carbon_counts = {
+        component.carbon_count
+        for component in components
+        if component.carbon_count is not None
+    }
+    has_water = any(component.key == "water" for component in components)
     print("Reference Kij matrix:")
     print(format_kij_matrix(reference_kij))
-    candidate = _prompt_kij_values(compound.carbon_count, reference_kij)
+    print(f"Mixture: {metadata['components']}")
+    candidate = _prompt_kij_values(
+        carbon_counts,
+        reference_kij,
+        has_water=has_water,
+    )
     print("Updated Kij matrix:")
     print(format_kij_matrix(candidate))
     return candidate
 
 
-def _replica_metadata(
+def prompt_excess_reference_paths(run_dir: str) -> tuple[str, str]:
+    _, _, components, _, _ = _replica_metadata(run_dir)
+    paths = []
+    for component in components:
+        path = input(
+            f"Absolute path to pure {component.display_name} system/replica-NN: "
+        ).strip()
+        if not path:
+            raise ValueError(
+                f"A pure {component.display_name} reference run is required "
+                "to calculate mixture excess properties"
+            )
+        paths.append(wsl.to_linux_path(path))
+    return paths[0], paths[1]
+
+
+def _read_replica_summary_row(
     run_dir: str,
-) -> tuple[str, dict[str, str], CompoundSpec, int, int, KijMatrix]:
+) -> tuple[str, str, dict[str, str], str]:
     path = PurePosixPath(run_dir)
     if not path.is_absolute() or "\n" in run_dir:
         raise ValueError("--run-dir must be an absolute WSL/Linux path")
@@ -56,7 +81,8 @@ def _replica_metadata(
 
     system_name = path.parent.name
     replica_number = int(match.group(1))
-    summary_path = str(path.parents[1] / "replica_summary.csv")
+    output_root = str(path.parents[1])
+    summary_path = f"{output_root}/replica_summary.csv"
     summary = wsl.invoke("cat", summary_path).stdout
     rows = csv.DictReader(io.StringIO(summary))
     row = next(
@@ -72,34 +98,46 @@ def _replica_metadata(
             f"No summary row for {system_name}, replica {replica_number} "
             f"in {summary_path}"
         )
+    return str(path), system_name, row, output_root
 
+
+def _replica_metadata(
+    run_dir: str,
+) -> tuple[str, dict[str, str], tuple[CompoundSpec, ...], tuple[int, ...], KijMatrix]:
+    path, system_name, row, _ = _read_replica_summary_row(run_dir)
     component_ids = [
         int(row[key])
         for key in ("component1_dippr_id", "component2_dippr_id")
         if row[key]
     ]
-    if len(component_ids) != 2 or component_ids.count(1921) != 1:
+    if len(component_ids) != 2:
         raise ValueError(
-            "The parameter scan requires a binary alcohol/water run "
-            "with water DIPPR ID 1921"
+            "The parameter scan requires a binary mixture with at least one "
+            "configured alcohol"
         )
-    alcohol_id = next(identifier for identifier in component_ids if identifier != 1921)
-    compound = SUPPORTED_COMPOUNDS.get(alcohol_id)
-    if compound is None or compound.carbon_count is None:
-        raise ValueError(f"Unsupported alcohol DIPPR ID for Kij rerun: {alcohol_id}")
-    resolve_compound(alcohol_id)
-
-    molecule_total = (
-        int(row["component1_molecules"]) + int(row["component2_molecules"])
+    components = tuple(SUPPORTED_COMPOUNDS.get(identifier) for identifier in component_ids)
+    if any(component is None for component in components):
+        raise ValueError("The run summary contains an unsupported component ID")
+    resolved_components = tuple(
+        resolve_compound(component.dippr_id)
+        for component in components
+        if component is not None
     )
-    if component_ids[0] == 1921:
-        water_count = int(row["component1_molecules"])
-        alcohol_count = int(row["component2_molecules"])
-    else:
-        alcohol_count = int(row["component1_molecules"])
-        water_count = int(row["component2_molecules"])
-    if alcohol_count < 1 or water_count < 1:
-        raise ValueError("The run summary must contain both water and alcohol molecules")
+    carbon_counts = {
+        component.carbon_count
+        for component in resolved_components
+        if component.carbon_count is not None
+    }
+    if not carbon_counts:
+        raise ValueError(
+            "The parameter scan requires a binary mixture containing an alcohol"
+        )
+    component_counts = tuple(
+        int(row[key])
+        for key in ("component1_molecules", "component2_molecules")
+    )
+    if any(count < 1 for count in component_counts):
+        raise ValueError("The run summary must contain both mixture components")
 
     temperature_k = float(row["temperature_K"])
     pressure_mpa = float(row["pressure_MPa"])
@@ -117,20 +155,22 @@ def _replica_metadata(
         ch3_water=summary_kij("kij_ch3_water"),
         ch2_water=summary_kij("kij_ch2_water"),
     )
-    reference_kij.validate(compound.carbon_count)
+    reference_kij.validate(
+        None if any(count > 1 for count in carbon_counts) else 1
+    )
     metadata = {
         "system": system_name,
-        "alcohol": compound.display_name,
-        "alcohol_id": str(alcohol_id),
+        "components": " + ".join(
+            component.display_name for component in resolved_components
+        ),
         "temperature_K": row["temperature_K"],
         "pressure_MPa": row["pressure_MPa"],
     }
     return (
         str(path),
         metadata,
-        compound,
-        alcohol_count,
-        water_count,
+        resolved_components,
+        component_counts,
         reference_kij,
     )
 
@@ -325,33 +365,280 @@ def _analyze_mbar(
     return rows, overlap, diagnostics
 
 
+def _pure_component_reference(
+    run_dir: str,
+    expected_compound: CompoundSpec,
+    temperature_k: float,
+    pressure_mpa: float,
+) -> dict[str, float | None]:
+    _, system_name, replica_row, output_root = _read_replica_summary_row(run_dir)
+    component_ids = [
+        int(replica_row[key])
+        for key in ("component1_dippr_id", "component2_dippr_id")
+        if replica_row[key]
+    ]
+    if component_ids != [expected_compound.dippr_id]:
+        raise ValueError(
+            f"Reference path must be a pure {expected_compound.display_name} run"
+        )
+
+    summary_path = f"{output_root}/system_summary.csv"
+    summary_rows = csv.DictReader(
+        io.StringIO(wsl.invoke("cat", summary_path).stdout)
+    )
+    summary_row = next(
+        (row for row in summary_rows if row["system"] == system_name),
+        None,
+    )
+    if summary_row is None:
+        raise ValueError(f"No system summary row for {system_name} in {summary_path}")
+
+    for label, row in (("replica", replica_row), ("system", summary_row)):
+        if not math.isclose(
+            float(row["temperature_K"]),
+            temperature_k,
+            rel_tol=0.0,
+            abs_tol=1e-6,
+        ):
+            raise ValueError(
+                f"The pure {expected_compound.display_name} {label} temperature "
+                "does not match the mixture"
+            )
+        if not math.isclose(
+            float(row["pressure_MPa"]),
+            pressure_mpa,
+            rel_tol=0.0,
+            abs_tol=1e-8,
+        ):
+            raise ValueError(
+                f"The pure {expected_compound.display_name} {label} pressure "
+                "does not match the mixture"
+            )
+
+    def optional_float(row: dict[str, str], key: str) -> float | None:
+        value = row.get(key, "")
+        return float(value) if value else None
+
+    density = float(summary_row["mean_density_g_cm3"])
+    enthalpy = float(summary_row["mean_enthalpy_kJ_mol_molecule"])
+    if not math.isfinite(density) or density <= 0 or not math.isfinite(enthalpy):
+        raise ValueError(
+            f"The pure {expected_compound.display_name} reference summary "
+            "contains an invalid density or enthalpy"
+        )
+    return {
+        "density_g_cm3": density,
+        "density_se_g_cm3": optional_float(
+            summary_row,
+            "density_1ns_block_se_g_cm3",
+        ),
+        "enthalpy_kJ_mol_molecule": enthalpy,
+        "enthalpy_se_kJ_mol_molecule": optional_float(
+            summary_row,
+            "enthalpy_1ns_block_se",
+        ),
+    }
+
+
+def _calculate_excess_properties(
+    *,
+    mole_fraction_1: float,
+    molecular_weight_1: float,
+    molecular_weight_2: float,
+    mixture_density: float,
+    mixture_density_se: float | None,
+    mixture_enthalpy: float,
+    mixture_enthalpy_se: float | None,
+    pure_1: dict[str, float | None],
+    pure_2: dict[str, float | None],
+) -> dict[str, float | None]:
+    mole_fraction_2 = 1.0 - mole_fraction_1
+    molar_mass_mix = (
+        mole_fraction_1 * molecular_weight_1
+        + mole_fraction_2 * molecular_weight_2
+    )
+    density_1 = float(pure_1["density_g_cm3"])
+    density_2 = float(pure_2["density_g_cm3"])
+    enthalpy_1 = float(pure_1["enthalpy_kJ_mol_molecule"])
+    enthalpy_2 = float(pure_2["enthalpy_kJ_mol_molecule"])
+    excess_volume = (
+        molar_mass_mix / mixture_density
+        - mole_fraction_1 * molecular_weight_1 / density_1
+        - mole_fraction_2 * molecular_weight_2 / density_2
+    )
+    excess_enthalpy = (
+        mixture_enthalpy
+        - mole_fraction_1 * enthalpy_1
+        - mole_fraction_2 * enthalpy_2
+    )
+
+    pure_1_density_se = pure_1["density_se_g_cm3"]
+    pure_2_density_se = pure_2["density_se_g_cm3"]
+    volume_se = None
+    if all(
+        value is not None
+        for value in (mixture_density_se, pure_1_density_se, pure_2_density_se)
+    ):
+        volume_se = math.sqrt(
+            (
+                molar_mass_mix
+                / mixture_density**2
+                * float(mixture_density_se)
+            )
+            ** 2
+            + (
+                mole_fraction_1
+                * molecular_weight_1
+                / density_1**2
+                * float(pure_1_density_se)
+            )
+            ** 2
+            + (
+                mole_fraction_2
+                * molecular_weight_2
+                / density_2**2
+                * float(pure_2_density_se)
+            )
+            ** 2
+        )
+
+    pure_1_enthalpy_se = pure_1["enthalpy_se_kJ_mol_molecule"]
+    pure_2_enthalpy_se = pure_2["enthalpy_se_kJ_mol_molecule"]
+    enthalpy_se = None
+    if all(
+        value is not None
+        for value in (
+            mixture_enthalpy_se,
+            pure_1_enthalpy_se,
+            pure_2_enthalpy_se,
+        )
+    ):
+        enthalpy_se = math.sqrt(
+            float(mixture_enthalpy_se) ** 2
+            + (mole_fraction_1 * float(pure_1_enthalpy_se)) ** 2
+            + (mole_fraction_2 * float(pure_2_enthalpy_se)) ** 2
+        )
+    return {
+        "excess_molar_volume_cm3_mol": excess_volume,
+        "excess_molar_volume_se_cm3_mol": volume_se,
+        "excess_molar_enthalpy_kJ_mol": excess_enthalpy,
+        "excess_molar_enthalpy_se_kJ_mol": enthalpy_se,
+    }
+
+
+def _write_mixture_excess(
+    analysis_dir: str,
+    mixture_metadata: dict[str, str],
+    mixture_components: tuple[CompoundSpec, ...],
+    mixture_counts: tuple[int, ...],
+    mixture_row: dict[str, str],
+    result: dict[str, float],
+    pure_references: tuple[dict[str, float | None], dict[str, float | None]],
+    target_kij: KijMatrix,
+) -> None:
+    total_molecules = sum(mixture_counts)
+    x1 = mixture_counts[0] / total_molecules
+    component1, component2 = mixture_components
+    pure_1, pure_2 = pure_references
+    row: dict[str, object] = {
+        "component1_dippr_id": component1.dippr_id,
+        "component1_name": component1.display_name,
+        "component2_dippr_id": component2.dippr_id,
+        "component2_name": component2.display_name,
+        "component1_mole_fraction": f"{x1:.8f}",
+        "component1_weight_fraction": (
+            f"{float(mixture_row['weight_percent_component1']) / 100.0:.8f}"
+        ),
+        "temperature_K": mixture_metadata["temperature_K"],
+        "pressure_MPa": mixture_metadata["pressure_MPa"],
+        "kij_ch3_ch2": f"{target_kij.ch3_ch2:.6f}",
+        "kij_ch3_water": f"{target_kij.ch3_water:.6f}",
+        "kij_ch2_water": f"{target_kij.ch2_water:.6f}",
+        "component1_pure_density_g_cm3": f"{float(pure_1['density_g_cm3']):.8f}",
+        "component2_pure_density_g_cm3": f"{float(pure_2['density_g_cm3']):.8f}",
+        "component1_pure_enthalpy_kJ_mol_molecule": (
+            f"{float(pure_1['enthalpy_kJ_mol_molecule']):.8f}"
+        ),
+        "component2_pure_enthalpy_kJ_mol_molecule": (
+            f"{float(pure_2['enthalpy_kJ_mol_molecule']):.8f}"
+        ),
+    }
+    row.update(
+        {
+            key: f"{value:.8f}" if value is not None else ""
+            for key, value in result.items()
+        }
+    )
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=list(row))
+    writer.writeheader()
+    writer.writerow(row)
+    wsl.invoke(
+        "tee",
+        f"{analysis_dir}/mixture_excess.csv",
+        input_text=output.getvalue(),
+    )
+    print(
+        f"Excess molar volume: {result['excess_molar_volume_cm3_mol']:.6f} "
+        "cm^3/mol; excess molar enthalpy: "
+        f"{result['excess_molar_enthalpy_kJ_mol']:.6f} kJ/mol",
+        flush=True,
+    )
+
+
 def run_kij_mbar_rerun(
     run_dir: str,
     target_kij: KijMatrix,
     *,
     threads: int = 4,
+    pure_reference_run_dirs: tuple[str, str] | None = None,
 ) -> str:
     if threads < 1:
         raise ValueError("threads must be at least 1")
     (
         run_dir,
         metadata,
-        compound,
-        alcohol_count,
-        water_count,
+        components,
+        component_counts,
         reference_kij,
     ) = _replica_metadata(run_dir)
-    if compound.carbon_count is None:
-        raise ValueError("The selected reference compound is not a parameterized alcohol")
-    target_kij.validate(compound.carbon_count)
+    carbon_counts = {
+        component.carbon_count
+        for component in components
+        if component.carbon_count is not None
+    }
+    has_water = any(component.key == "water" for component in components)
+    has_ch2_sites = any(count > 1 for count in carbon_counts)
+    target_kij.validate(None if has_ch2_sites else 1)
     if target_kij == reference_kij:
         raise ValueError("The entered Kij matrix matches the reference; no rerun is needed")
+    if pure_reference_run_dirs is None:
+        pure_references = None
+        mixture_row = None
+        print(
+            "Pure-component references were not provided; mixture excess "
+            "properties will not be calculated.",
+            flush=True,
+        )
+    else:
+        if len(pure_reference_run_dirs) != 2:
+            raise ValueError("Exactly two pure-component reference run paths are required")
+        pure_references = tuple(
+            _pure_component_reference(
+                reference_dir,
+                component,
+                float(metadata["temperature_K"]),
+                float(metadata["pressure_MPa"]),
+            )
+            for component, reference_dir in zip(components, pure_reference_run_dirs)
+        )
+        _, _, mixture_row, _ = _read_replica_summary_row(run_dir)
     states = (
         ParameterState("reference", reference_kij),
         ParameterState("rerun", target_kij),
     )
     root = PurePosixPath(run_dir)
-    required_files = (
+    required_files = [
         "prod.xtc",
         "prod.edr",
         "prod.gro",
@@ -359,8 +646,9 @@ def run_kij_mbar_rerun(
         "topol.top",
         "forcefield.itp",
         "alcohols.itp",
-        "tip4p2005.itp",
-    )
+    ]
+    if has_water:
+        required_files.append("tip4p2005.itp")
     for filename in required_files:
         wsl.invoke("test", "-f", f"{run_dir}/{filename}")
 
@@ -379,7 +667,7 @@ def run_kij_mbar_rerun(
         flush=True,
     )
     print(
-        f"Reference: {metadata['system']}; {metadata['alcohol']}/water; "
+        f"Reference: {metadata['system']}; {metadata['components']}; "
         f"{metadata['temperature_K']} K; {metadata['pressure_MPa']} MPa",
         flush=True,
     )
@@ -417,8 +705,9 @@ def run_kij_mbar_rerun(
             input_text=_forcefield_with_kij(
                 forcefield_text,
                 atomtypes,
-                compound.carbon_count,
+                carbon_counts,
                 state.kij,
+                has_water=has_water,
             ),
         )
         wsl.invoke(
@@ -482,8 +771,9 @@ def run_kij_mbar_rerun(
     if np.any(volume_n <= 0):
         raise ValueError("The production trajectory contains a non-positive volume")
 
-    total_mass_g_per_mol = (
-        alcohol_count * MW[compound.key] + water_count * MW["water"]
+    total_mass_g_per_mol = sum(
+        count * MW[component.key]
+        for component, count in zip(components, component_counts)
     )
     rows, overlap, diagnostics = _analyze_mbar(
         potential_kn,
@@ -493,7 +783,7 @@ def run_kij_mbar_rerun(
         float(metadata["temperature_K"]),
         float(metadata["pressure_MPa"]),
         total_mass_g_per_mol,
-        alcohol_count + water_count,
+        sum(component_counts),
         states,
     )
     fields = list(rows[0])
@@ -506,6 +796,31 @@ def run_kij_mbar_rerun(
         f"{analysis_dir}/mbar_summary.csv",
         input_text=summary_text.getvalue(),
     )
+    if pure_references is not None and mixture_row is not None:
+        target_row = rows[1]
+        excess = _calculate_excess_properties(
+            mole_fraction_1=component_counts[0] / sum(component_counts),
+            molecular_weight_1=MW[components[0].key],
+            molecular_weight_2=MW[components[1].key],
+            mixture_density=float(target_row["density_g_cm3"]),
+            mixture_density_se=float(target_row["density_se_g_cm3"]),
+            mixture_enthalpy=float(target_row["enthalpy_kJ_mol_molecule"]),
+            mixture_enthalpy_se=float(
+                target_row["enthalpy_se_kJ_mol_molecule"]
+            ),
+            pure_1=pure_references[0],
+            pure_2=pure_references[1],
+        )
+        _write_mixture_excess(
+            analysis_dir,
+            metadata,
+            components,
+            component_counts,
+            mixture_row,
+            excess,
+            pure_references,
+            target_kij,
+        )
 
     overlap_text = io.StringIO()
     overlap_writer = csv.writer(overlap_text, lineterminator="\n")

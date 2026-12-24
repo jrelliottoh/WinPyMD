@@ -13,7 +13,9 @@ from winpygromacs.production import (
     _production_monitor_command,
     _template_atoms,
     _find_packmol,
+    _methanol_summary_fields,
     _topology_text,
+    _standard_error,
     box_length_nm,
     create_custom_system,
     create_system,
@@ -25,6 +27,34 @@ from winpygromacs.production import (
 
 
 class ProductionInputTests(unittest.TestCase):
+    def test_replica_standard_error_uses_between_replica_means(self):
+        self.assertAlmostEqual(_standard_error([1.0, 3.0]), 1.0)
+        self.assertIsNone(_standard_error([1.0]))
+
+    def test_methanol_specific_summary_fields_are_blank_when_methanol_is_absent(self):
+        octanol_water = create_custom_system(1132, 1921, 50.0, 3000)
+
+        self.assertEqual(
+            _methanol_summary_fields(octanol_water),
+            {
+                "methanol_molecules": "",
+                "methanol_mole_fraction": "",
+                "methanol_weight_fraction": "",
+            },
+        )
+
+    def test_methanol_summary_fields_report_real_composition(self):
+        methanol_water = create_custom_system(1101, 1921, 50.0, 3000)
+
+        fields = _methanol_summary_fields(methanol_water)
+
+        self.assertEqual(fields["methanol_molecules"], 1080)
+        self.assertEqual(fields["methanol_mole_fraction"], "0.36000000")
+        self.assertAlmostEqual(
+            float(fields["methanol_weight_fraction"]),
+            methanol_water.methanol_weight_fraction,
+        )
+
     def test_packmol_found_in_conda_prefix_without_path_activation(self):
         with TemporaryDirectory() as temporary:
             executable = Path(temporary) / "Library" / "bin" / "packmol.exe"

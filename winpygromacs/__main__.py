@@ -267,16 +267,22 @@ def main():
                     if not run_dir:
                         raise ValueError("A completed replica directory is required")
                     run_dir = wsl.to_linux_path(run_dir)
-                    from .mbar_scan import prompt_kij_matrix, run_kij_mbar_rerun
+                    from .mbar_scan import (
+                        prompt_excess_reference_paths,
+                        prompt_kij_matrix,
+                        run_kij_mbar_rerun,
+                    )
 
                     target_kij = prompt_kij_matrix(run_dir)
                     threads = a.threads
                     if threads is None:
                         threads = _prompt_threads(DEFAULT_THREADS)
+                    pure_reference_run_dirs = prompt_excess_reference_paths(run_dir)
                     run_kij_mbar_rerun(
                         run_dir,
                         target_kij,
                         threads=threads,
+                        pure_reference_run_dirs=pure_reference_run_dirs,
                     )
                     print(
                         "Review overlap and effective sample sizes before "
@@ -397,21 +403,30 @@ def main():
                     weight_percent_1,
                     molecule_total,
                 )
-                kij = KijMatrix()
-                alcohol_carbon_count = next(
-                    (
-                        component.compound.carbon_count
+                if len(system.components) > 1:
+                    pure_names = " and ".join(
+                        component.compound.display_name
                         for component in system.components
-                        if component.compound.carbon_count is not None
-                    ),
-                    None,
-                )
-                if (
-                    run_type == "production"
-                    and system.water_count > 0
-                    and alcohol_carbon_count is not None
-                ):
-                    kij = prompt_production_kij(alcohol_carbon_count)
+                    )
+                    print(
+                        "Warning: this LiqMix run does not include pure-component "
+                        f"references for {pure_names}, so V^E/H^E will not be "
+                        "calculated yet. After running both pure components, use "
+                        "rerun mode to calculate excess properties.",
+                        flush=True,
+                    )
+                    input("Press Enter to continue with the mixture run: ")
+                kij = KijMatrix()
+                alcohol_carbon_counts = {
+                    component.compound.carbon_count
+                    for component in system.components
+                    if component.compound.carbon_count is not None
+                }
+                if len(system.components) > 1 and alcohol_carbon_counts:
+                    kij = prompt_production_kij(
+                        alcohol_carbon_counts,
+                        has_water=system.water_count > 0,
+                    )
             except ValueError as error:
                 p.error(str(error))
 

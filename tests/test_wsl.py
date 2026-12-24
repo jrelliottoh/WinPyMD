@@ -7,6 +7,32 @@ from winpygromacs import wsl
 
 
 class WslLiveInvocationTests(unittest.TestCase):
+    def test_home_directory_uses_wsl_home_environment(self):
+        completed = subprocess.CompletedProcess(
+            ["wsl.exe", "--", "printenv", "HOME"],
+            0,
+            stdout="/home/student\n",
+            stderr="",
+        )
+        with patch("winpygromacs.wsl.invoke", return_value=completed) as invoke:
+            home = wsl.home_directory()
+
+        self.assertEqual(home, "/home/student")
+        invoke.assert_called_once_with("printenv", "HOME")
+
+    def test_home_directory_reports_missing_home(self):
+        completed = subprocess.CompletedProcess(
+            ["wsl.exe", "--", "printenv", "HOME"],
+            0,
+            stdout="",
+            stderr="",
+        )
+        with (
+            patch("winpygromacs.wsl.invoke", return_value=completed),
+            self.assertRaisesRegex(RuntimeError, "home directory"),
+        ):
+            wsl.home_directory()
+
     def test_to_linux_path_keeps_absolute_linux_path(self):
         with patch("winpygromacs.wsl.invoke") as invoke:
             path = wsl.to_linux_path("/home/student/run")

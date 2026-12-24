@@ -38,6 +38,13 @@ class LiquidRunCliTests(unittest.TestCase):
                 return_value=kij,
             ) as prompt_kij,
             patch(
+                "winpygromacs.mbar_scan.prompt_excess_reference_paths",
+                return_value=(
+                    "/home/student/run/methanol/replica-01",
+                    "/home/student/run/water/replica-01",
+                ),
+            ) as prompt_references,
+            patch(
                 "winpygromacs.mbar_scan.run_kij_mbar_rerun",
                 return_value="/home/student/run/mbar-kij",
             ) as rerun,
@@ -47,10 +54,15 @@ class LiquidRunCliTests(unittest.TestCase):
 
         convert_path.assert_called_once_with(windows_run_dir)
         prompt_kij.assert_called_once_with(run_dir)
+        prompt_references.assert_called_once_with(run_dir)
         rerun.assert_called_once_with(
             run_dir,
             kij,
             threads=2,
+            pure_reference_run_dirs=(
+                "/home/student/run/methanol/replica-01",
+                "/home/student/run/water/replica-01",
+            ),
         )
 
     def test_energy_cli_converts_windows_run_dir(self):
@@ -99,6 +111,8 @@ class LiquidRunCliTests(unittest.TestCase):
             "300.0",
             "0.2",
             "3",
+            "",
+            "",
         ]
         with (
             patch.object(sys, "argv", ["winpygromacs", "LiqMix"]),
@@ -163,6 +177,7 @@ class LiquidRunCliTests(unittest.TestCase):
             "",
             "",
             "1",
+            "",
             "Y",
             "-0.073",
         ]
@@ -219,6 +234,39 @@ class LiquidRunCliTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["npt_ns"], 0.1)
         self.assertEqual(run.call_args.kwargs["production_ns"], 0.2)
         self.assertEqual(run.call_args.kwargs["threads"], 4)
+
+    def test_test_run_prompts_for_kij_in_alcohol_binary_mixture(self):
+        answers = ["test", "", "", "", "", "", "", "", "Y", "-0.03"]
+        with (
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "winpygromacs",
+                    "LiqMix",
+                    "--component1-id",
+                    "1101",
+                    "--component2-id",
+                    "1105",
+                    "--weight-percent-1",
+                    "50",
+                    "--seed",
+                    "12001",
+                ],
+            ),
+            patch("builtins.input", side_effect=answers),
+            patch(
+                "winpygromacs.production.run_custom_liquid",
+                return_value="/tmp/results",
+            ) as run,
+            redirect_stdout(StringIO()),
+        ):
+            main()
+
+        self.assertEqual(
+            run.call_args.kwargs["kij"],
+            KijMatrix(ch3_ch2=-0.03),
+        )
 
     def test_interactive_molecule_count_can_be_overridden(self):
         answers = ["production", "120", "", "", "", "", "1101", "", "", "", "1"]

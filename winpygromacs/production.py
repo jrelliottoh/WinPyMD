@@ -107,17 +107,27 @@ def _parse_forcefield_parameters(text: str) -> dict[str, tuple[float, float]]:
     return atomtypes
 
 
+def _carbon_count_set(carbon_counts: int | set[int]) -> set[int]:
+    counts = {carbon_counts} if isinstance(carbon_counts, int) else set(carbon_counts)
+    if not counts or any(count < 1 for count in counts):
+        raise ValueError("At least one valid alcohol carbon count is required")
+    return counts
+
+
 def _interaction_atomtypes(
-    carbon_count: int,
+    carbon_counts: int | set[int],
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    ch3_types = ("CH3_O",) if carbon_count == 1 else ("CH3_C",)
-    if carbon_count == 1:
-        ch2_types = ()
-    elif carbon_count == 2:
-        ch2_types = ("CH2_O",)
-    else:
-        ch2_types = ("CH2_C", "CH2_O")
-    return ch3_types, ch2_types
+    ch3_types = []
+    ch2_types = []
+    for carbon_count in sorted(_carbon_count_set(carbon_counts)):
+        ch3_type = "CH3_O" if carbon_count == 1 else "CH3_C"
+        if ch3_type not in ch3_types:
+            ch3_types.append(ch3_type)
+        if carbon_count >= 2 and "CH2_O" not in ch2_types:
+            ch2_types.append("CH2_O")
+        if carbon_count >= 3 and "CH2_C" not in ch2_types:
+            ch2_types.insert(0, "CH2_C")
+    return tuple(ch3_types), tuple(ch2_types)
 
 
 def _forcefield_without_kij_overrides(forcefield: str) -> str:
@@ -148,26 +158,33 @@ def _forcefield_without_kij_overrides(forcefield: str) -> str:
 def _forcefield_with_kij(
     forcefield: str,
     atomtypes: dict[str, tuple[float, float]],
-    carbon_count: int,
+    carbon_count: int | set[int],
     kij: KijMatrix,
+    *,
+    has_water: bool = True,
 ) -> str:
-    kij.validate(carbon_count)
+    carbon_counts = _carbon_count_set(carbon_count)
+    has_ch2_sites = any(count > 1 for count in carbon_counts)
+    kij.validate(None if has_ch2_sites else 1)
     base_forcefield = _forcefield_without_kij_overrides(forcefield)
     if kij == KijMatrix():
         return base_forcefield + "\n"
 
-    ch3_types, ch2_types = _interaction_atomtypes(carbon_count)
+    ch3_types, ch2_types = _interaction_atomtypes(carbon_counts)
     water_types = ("T4P_OW",)
+    pairs = []
+    if ch2_types:
+        pairs.append((ch3_types, ch2_types, kij.ch3_ch2))
+    if has_water:
+        pairs.append((ch3_types, water_types, kij.ch3_water))
+        if ch2_types:
+            pairs.append((ch2_types, water_types, kij.ch2_water))
     overrides = [
         "[ nonbond_params ]",
         _KIJ_OVERRIDE_MARKER,
         "; i         j         funct  sigma (nm)  epsilon (kJ/mol)",
     ]
-    for left_types, right_types, kij_value in (
-        (ch3_types, ch2_types, kij.ch3_ch2),
-        (ch3_types, water_types, kij.ch3_water),
-        (ch2_types, water_types, kij.ch2_water),
-    ):
+    for left_types, right_types, kij_value in pairs:
         for left_type in left_types:
             for right_type in right_types:
                 if left_type not in atomtypes:
@@ -213,8 +230,20 @@ def _prompt_kij_value(pair_label: str, default: float) -> float:
     return value
 
 
-def _prompt_kij_values(carbon_count: int, reference_kij: KijMatrix) -> KijMatrix:
-    if carbon_count == 1:
+def _prompt_kij_values(
+    carbon_count: int | set[int],
+    reference_kij: KijMatrix,
+    *,
+    has_water: bool = True,
+) -> KijMatrix:
+    carbon_counts = _carbon_count_set(carbon_count)
+    has_ch2_sites = any(count > 1 for count in carbon_counts)
+    if not has_water:
+        print("Enter the CH3-CH2 Kij value; blank keeps the reference value.")
+        candidate = KijMatrix(
+            ch3_ch2=_prompt_kij_value("CH3,CH2", reference_kij.ch3_ch2)
+        )
+    elif not has_ch2_sites:
         print("Methanol has no CH2 sites; enter only kij(CH3,H2O).")
         candidate = KijMatrix(
             ch3_water=_prompt_kij_value("CH3,H2O", reference_kij.ch3_water)
@@ -226,11 +255,17 @@ def _prompt_kij_values(carbon_count: int, reference_kij: KijMatrix) -> KijMatrix
             ch3_water=_prompt_kij_value("CH3,H2O", reference_kij.ch3_water),
             ch2_water=_prompt_kij_value("CH2,H2O", reference_kij.ch2_water),
         )
-    candidate.validate(carbon_count)
+    candidate.validate(None if has_ch2_sites else 1)
     return candidate
 
 
-def prompt_production_kij(carbon_count: int) -> KijMatrix:
+def prompt_production_kij(
+    carbon_count: int | set[int],
+    *,
+    has_water: bool = True,
+) -> KijMatrix:
+    carbon_counts = _carbon_count_set(carbon_count)
+    has_ch2_sites = any(count > 1 for count in carbon_counts)
     default = KijMatrix()
     print("Reference Kij matrix (Lorentz-Berthelot):")
     print(format_kij_matrix(default))
@@ -239,7 +274,11 @@ def prompt_production_kij(carbon_count: int) -> KijMatrix:
         return default
     if answer != "y":
         raise ValueError("Enter y or n to choose whether to change the Kij matrix")
-    candidate = _prompt_kij_values(carbon_count, default)
+    candidate = _prompt_kij_values(
+        carbon_counts,
+        default,
+        has_water=has_water,
+    )
     print("Updated Kij matrix:")
     print(format_kij_matrix(candidate))
     return candidate
@@ -749,6 +788,24 @@ def _block_statistics(values: list[float]) -> tuple[float, float | None, list[fl
     return fmean(values), error, blocks
 
 
+def _standard_error(values: list[float]) -> float | None:
+    return stdev(values) / math.sqrt(len(values)) if len(values) > 1 else None
+
+
+def _methanol_summary_fields(system: LiquidSystem) -> dict[str, object]:
+    if system.methanol_count == 0:
+        return {
+            "methanol_molecules": "",
+            "methanol_mole_fraction": "",
+            "methanol_weight_fraction": "",
+        }
+    return {
+        "methanol_molecules": system.methanol_count,
+        "methanol_mole_fraction": f"{system.methanol_mole_fraction:.8f}",
+        "methanol_weight_fraction": f"{system.methanol_weight_fraction:.8f}",
+    }
+
+
 def _extract_term(run_dir: str, term: str) -> list[float]:
     filename = f"{term.lower()}.xvg"
     wsl.invoke(
@@ -807,8 +864,8 @@ def run_liquid_production(
 
     repo_root = Path(__file__).resolve().parents[1]
     linux_repo = wsl.invoke("wslpath", "-a", repo_root.as_posix()).stdout.strip()
-    home = wsl.invoke("printenv", "HOME").stdout.strip()
-    if not linux_repo.startswith("/") or not home.startswith("/"):
+    home = wsl.home_directory()
+    if not linux_repo.startswith("/"):
         raise RuntimeError("Could not resolve the repository or home directory in WSL")
     if custom_system is None:
         run_names = systems
@@ -828,8 +885,12 @@ def run_liquid_production(
     }
     if kij != KijMatrix() and not alcohol_carbon_counts:
         raise ValueError("Non-zero Kij values require an alcohol-containing system")
-    for carbon_count in alcohol_carbon_counts:
-        kij.validate(carbon_count)
+    if alcohol_carbon_counts:
+        kij.validate(
+            None if any(count > 1 for count in alcohol_carbon_counts) else 1
+        )
+    else:
+        kij.validate()
     run_label = "LiqMix" if custom_system is not None else "liquid-batch"
     output_root = (
         f"{home}/gromacs-work/{run_label}-"
@@ -859,10 +920,18 @@ def run_liquid_production(
 
     replica_rows: list[dict[str, object]] = []
     blocks_by_system: dict[str, dict[str, list[float]]] = {
-        name: {"density": [], "enthalpy": [], "potential": []} for name in run_names
+        name: {
+            metric: []
+            for metric in ("density", "enthalpy", "potential", "temperature", "pressure")
+        }
+        for name in run_names
     }
     means_by_system: dict[str, dict[str, list[float]]] = {
-        name: {"density": [], "enthalpy": [], "potential": []} for name in run_names
+        name: {
+            metric: []
+            for metric in ("density", "enthalpy", "potential", "temperature", "pressure")
+        }
+        for name in run_names
     }
 
     for system_index, name in enumerate(run_names):
@@ -1007,12 +1076,6 @@ def run_liquid_production(
                 if component.compound.carbon_count is not None
             }
             if kij != KijMatrix() and alcohol_carbon_counts:
-                if len(alcohol_carbon_counts) != 1:
-                    raise ValueError(
-                        "A non-zero Kij matrix requires at most one alcohol "
-                        "species per simulated system"
-                    )
-                carbon_count = next(iter(alcohol_carbon_counts))
                 forcefield_path = (
                     repo_root
                     / "forcefields"
@@ -1027,8 +1090,9 @@ def run_liquid_production(
                     input_text=_forcefield_with_kij(
                         forcefield_text,
                         atomtypes,
-                        carbon_count,
+                        alcohol_carbon_counts,
                         kij,
+                        has_water=system.water_count > 0,
                     ),
                 )
 
@@ -1118,7 +1182,13 @@ def run_liquid_production(
 
             energy_series = {
                 term: _extract_term(run_dir, term)
-                for term in ("Density", "Enthalpy", "Potential")
+                for term in (
+                    "Density",
+                    "Enthalpy",
+                    "Potential",
+                    "Temperature",
+                    "Pressure",
+                )
             }
             total = system.molecule_count
             density_mean, density_error, density_blocks = _block_statistics(
@@ -1132,14 +1202,24 @@ def run_liquid_production(
             potential_mean, potential_error, potential_blocks = _block_statistics(
                 potential_series
             )
+            temperature_mean, temperature_error, temperature_blocks = (
+                _block_statistics(energy_series["Temperature"])
+            )
+            pressure_mean, pressure_error, pressure_blocks = _block_statistics(
+                energy_series["Pressure"]
+            )
             means_by_system[name]["density"].append(density_mean / 1000.0)
             means_by_system[name]["enthalpy"].append(enthalpy_mean)
             means_by_system[name]["potential"].append(potential_mean)
+            means_by_system[name]["temperature"].append(temperature_mean)
+            means_by_system[name]["pressure"].append(pressure_mean)
             blocks_by_system[name]["density"].extend(
                 value / 1000.0 for value in density_blocks
             )
             blocks_by_system[name]["enthalpy"].extend(enthalpy_blocks)
             blocks_by_system[name]["potential"].extend(potential_blocks)
+            blocks_by_system[name]["temperature"].extend(temperature_blocks)
+            blocks_by_system[name]["pressure"].extend(pressure_blocks)
             replica_rows.append(
                 {
                     "system": name,
@@ -1173,13 +1253,23 @@ def run_liquid_production(
                     ),
                     "temperature_K": f"{temperature_k:.6f}",
                     "pressure_MPa": f"{pressure_mpa:.8f}",
+                    "temperature_mean_K": f"{temperature_mean:.6f}",
+                    "temperature_1ns_block_se_K": (
+                        f"{temperature_error:.6f}"
+                        if temperature_error is not None
+                        else ""
+                    ),
+                    "pressure_mean_bar": f"{pressure_mean:.6f}",
+                    "pressure_1ns_block_se_bar": (
+                        f"{pressure_error:.6f}"
+                        if pressure_error is not None
+                        else ""
+                    ),
                     "kij_ch3_ch2": f"{kij.ch3_ch2:.6f}",
                     "kij_ch3_water": f"{kij.ch3_water:.6f}",
                     "kij_ch2_water": f"{kij.ch2_water:.6f}",
-                    "methanol_molecules": system.methanol_count,
+                    **_methanol_summary_fields(system),
                     "water_molecules": system.water_count,
-                    "methanol_mole_fraction": f"{system.methanol_mole_fraction:.8f}",
-                    "methanol_weight_fraction": f"{system.methanol_weight_fraction:.8f}",
                     "density_mean_kg_m3": f"{density_mean:.6f}",
                     "density_1ns_block_se_kg_m3": (
                         f"{density_error:.6f}" if density_error is not None else ""
@@ -1205,27 +1295,32 @@ def run_liquid_production(
         density_blocks = data["density"]
         enthalpy_blocks = data["enthalpy"]
         potential_blocks = data["potential"]
+        temperature_blocks = data["temperature"]
+        pressure_blocks = data["pressure"]
         density_means = density_blocks or means_by_system[name]["density"]
         enthalpy_means = enthalpy_blocks or means_by_system[name]["enthalpy"]
         potential_means = potential_blocks or means_by_system[name]["potential"]
+        temperature_means = (
+            temperature_blocks or means_by_system[name]["temperature"]
+        )
+        pressure_means = pressure_blocks or means_by_system[name]["pressure"]
         density_mean = fmean(density_means)
         enthalpy_mean = fmean(enthalpy_means)
         potential_mean = fmean(potential_means)
-        density_error = (
-            stdev(density_blocks) / math.sqrt(len(density_blocks))
-            if len(density_blocks) > 1
-            else None
+        temperature_mean = fmean(temperature_means)
+        pressure_mean = fmean(pressure_means)
+        density_error = _standard_error(density_blocks)
+        enthalpy_error = _standard_error(enthalpy_blocks)
+        potential_error = _standard_error(potential_blocks)
+        temperature_error = _standard_error(temperature_blocks)
+        pressure_error = _standard_error(pressure_blocks)
+        density_replica_error = _standard_error(means_by_system[name]["density"])
+        enthalpy_replica_error = _standard_error(means_by_system[name]["enthalpy"])
+        potential_replica_error = _standard_error(means_by_system[name]["potential"])
+        temperature_replica_error = _standard_error(
+            means_by_system[name]["temperature"]
         )
-        enthalpy_error = (
-            stdev(enthalpy_blocks) / math.sqrt(len(enthalpy_blocks))
-            if len(enthalpy_blocks) > 1
-            else None
-        )
-        potential_error = (
-            stdev(potential_blocks) / math.sqrt(len(potential_blocks))
-            if len(potential_blocks) > 1
-            else None
-        )
+        pressure_replica_error = _standard_error(means_by_system[name]["pressure"])
         grouped[name] = {
             "density_g_cm3": density_mean,
             "density_se_g_cm3": density_error,
@@ -1241,6 +1336,26 @@ def run_liquid_production(
                 "replicas": replica_total,
                 "temperature_K": f"{temperature_k:.6f}",
                 "pressure_MPa": f"{pressure_mpa:.8f}",
+                "mean_temperature_K": f"{temperature_mean:.6f}",
+                "temperature_1ns_block_se_K": (
+                    f"{temperature_error:.6f}"
+                    if temperature_error is not None
+                    else ""
+                ),
+                "temperature_replica_se_K": (
+                    f"{temperature_replica_error:.6f}"
+                    if temperature_replica_error is not None
+                    else ""
+                ),
+                "mean_pressure_bar": f"{pressure_mean:.6f}",
+                "pressure_1ns_block_se_bar": (
+                    f"{pressure_error:.6f}" if pressure_error is not None else ""
+                ),
+                "pressure_replica_se_bar": (
+                    f"{pressure_replica_error:.6f}"
+                    if pressure_replica_error is not None
+                    else ""
+                ),
                 "kij_ch3_ch2": f"{kij.ch3_ch2:.6f}",
                 "kij_ch3_water": f"{kij.ch3_water:.6f}",
                 "kij_ch2_water": f"{kij.ch2_water:.6f}",
@@ -1248,13 +1363,28 @@ def run_liquid_production(
                 "density_1ns_block_se_g_cm3": (
                     f"{density_error:.8f}" if density_error is not None else ""
                 ),
+                "density_replica_se_g_cm3": (
+                    f"{density_replica_error:.8f}"
+                    if density_replica_error is not None
+                    else ""
+                ),
                 "mean_enthalpy_kJ_mol_molecule": f"{enthalpy_mean:.8f}",
                 "enthalpy_1ns_block_se": (
                     f"{enthalpy_error:.8f}" if enthalpy_error is not None else ""
                 ),
+                "enthalpy_replica_se_kJ_mol_molecule": (
+                    f"{enthalpy_replica_error:.8f}"
+                    if enthalpy_replica_error is not None
+                    else ""
+                ),
                 "mean_potential_kJ_mol_molecule": f"{potential_mean:.8f}",
                 "potential_1ns_block_se": (
                     f"{potential_error:.8f}" if potential_error is not None else ""
+                ),
+                "potential_replica_se_kJ_mol_molecule": (
+                    f"{potential_replica_error:.8f}"
+                    if potential_replica_error is not None
+                    else ""
                 ),
                 "complete_1ns_blocks": len(density_blocks),
             }
@@ -1360,6 +1490,10 @@ def run_liquid_production(
                 "mole_fraction_component1",
                 "temperature_K",
                 "pressure_MPa",
+                "temperature_mean_K",
+                "temperature_1ns_block_se_K",
+                "pressure_mean_bar",
+                "pressure_1ns_block_se_bar",
                 "kij_ch3_ch2",
                 "kij_ch3_water",
                 "kij_ch2_water",
@@ -1388,15 +1522,24 @@ def run_liquid_production(
                 "replicas",
                 "temperature_K",
                 "pressure_MPa",
+                "mean_temperature_K",
+                "temperature_1ns_block_se_K",
+                "temperature_replica_se_K",
+                "mean_pressure_bar",
+                "pressure_1ns_block_se_bar",
+                "pressure_replica_se_bar",
                 "kij_ch3_ch2",
                 "kij_ch3_water",
                 "kij_ch2_water",
                 "mean_density_g_cm3",
                 "density_1ns_block_se_g_cm3",
+                "density_replica_se_g_cm3",
                 "mean_enthalpy_kJ_mol_molecule",
                 "enthalpy_1ns_block_se",
+                "enthalpy_replica_se_kJ_mol_molecule",
                 "mean_potential_kJ_mol_molecule",
                 "potential_1ns_block_se",
+                "potential_replica_se_kJ_mol_molecule",
                 "complete_1ns_blocks",
             ],
             system_rows,

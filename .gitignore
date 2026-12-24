@@ -9,11 +9,14 @@ __pycache__/
 *.edr
 *.cpt
 *.gro
+!examples/methanol-smoke/methanol.gro
 *.log
 *.xvg
 *.pdb
 *.bak
 *.backup
+/GROMACS Work.lnk
+/gromacs-work - Shortcut.lnk
 results/
 assignments.csv
 *_weight.csv

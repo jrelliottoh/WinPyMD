@@ -1,6 +1,6 @@
 # Install and configure VS Code
 
-VS Code is optional: WinPyGromacs can be run from the **Miniconda3 prompt** without
+VS Code is optional: WinPyMD can be run from the **Miniconda3 prompt** without
 it. If you use VS Code for the class, install the Windows version and select
 the project's Windows Conda interpreter. Install Miniconda3 and create the
 `wpg` environment first; see [ReadMeConda.md](ReadMeConda.md).
@@ -13,7 +13,7 @@ the project's Windows Conda interpreter. Install Miniconda3 and create the
    Extensions view (`Ctrl+Shift+X`). The Python extension supplies the
    Pylance language support used for Python editing and diagnostics.
 3. In VS Code, choose **File > Open Folder...** and open the cloned
-   `WinPyGromacs` repository on the Windows filesystem.
+   `WinPyMD` repository on the Windows filesystem.
 
 ## Select the project interpreter
 
@@ -30,7 +30,7 @@ If `wpg` is not listed, open the **Miniconda3 prompt**, activate the
 environment, and launch VS Code from the repository folder:
 
 ```bat
-cd /d "%USERPROFILE%\GitHub\WinPyGromacs"
+cd /d "%USERPROFILE%\GitHub\WinPyMD"
 conda activate "%USERPROFILE%\miniconda3\envs\wpg"
 code .
 ```

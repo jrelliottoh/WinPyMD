@@ -44,6 +44,14 @@ def windows_path(linux_path):
     return converted
 
 
+def home_directory() -> str:
+    """Return the default WSL user's home directory."""
+    home = invoke("printenv", "HOME").stdout.strip()
+    if not home.startswith("/") or "\n" in home:
+        raise RuntimeError("Could not resolve the WSL home directory")
+    return home
+
+
 def to_linux_path(path: str) -> str:
     """Convert an absolute Windows path to a path usable by the default WSL distro."""
     if not path or "\n" in path or "\r" in path:
@@ -93,8 +101,9 @@ def check():
 
 def argon_test():
     # Existing input from the user's successful earlier argon run.
-    src = "/home/ellio/gromacs-work/argon/argon.tpr"
-    dest = "/home/ellio/gromacs-work/winpygromacs-smoke"
+    work_dir = f"{home_directory()}/gromacs-work"
+    src = f"{work_dir}/argon/argon.tpr"
+    dest = f"{work_dir}/winpygromacs-smoke"
     invoke("mkdir", "-p", dest)
     invoke("cp", src, f"{dest}/argon.tpr")
     # -nsteps caps work at 1000; selected new prefix prevents overwriting original.
@@ -107,14 +116,15 @@ def methanol_test() -> tuple[str, list[subprocess.CompletedProcess[str]]]:
     if not linux_repo.startswith("/"):
         raise RuntimeError(f"Could not convert repository path to WSL: {repo_root}")
 
+    work_dir = f"{home_directory()}/gromacs-work"
     example_dir = f"{linux_repo}/examples/methanol-smoke"
     forcefield_dir = f"{linux_repo}/forcefields/trappeua_tip4p2005"
     run_dir = (
-        "/home/ellio/gromacs-work/"
-        f"winpygromacs-methanol-smoke-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        f"{work_dir}/winpygromacs-methanol-smoke-"
+        f"{datetime.now().strftime('%Y%m%d-%H%M%S')}"
     )
 
-    invoke("mkdir", "-p", "/home/ellio/gromacs-work")
+    invoke("mkdir", "-p", work_dir)
     invoke("mkdir", run_dir)
     for filename in ("methanol.gro", "topol.top", "minimize.mdp", "methanol.mdp"):
         invoke("cp", f"{example_dir}/{filename}", run_dir)

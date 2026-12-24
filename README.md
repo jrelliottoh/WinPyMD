@@ -1,4 +1,4 @@
-# WinPyGromacs
+# WinPyMD
 
 Python-first classroom tools for GROMACS 2025.4 on Windows via WSL2.
 
@@ -16,8 +16,8 @@ enable/install WSL.
 1. Download and install [GitHub Desktop](https://desktop.github.com/).
 2. In GitHub Desktop, choose **File > Clone repository...**, select the **URL**
    tab, and enter:
-   `https://github.com/jrelliottoh/WinPyGromacs.git`
-3. Set the local path to `%USERPROFILE%\GitHub\WinPyGromacs` and select
+   `https://github.com/jrelliottoh/WinPyMD.git`
+3. Set the local path to `%USERPROFILE%\GitHub\WinPyMD` and select
    **Clone**. If you choose a different location, use that location in the
    commands below.
 
@@ -112,7 +112,7 @@ instruction-set detection. For GROMACS' full installation notes, see the
 Return to the **Miniconda3 prompt** and run:
 
 ```bat
-cd /d "%USERPROFILE%\GitHub\WinPyGromacs"
+cd /d "%USERPROFILE%\GitHub\WinPyMD"
 conda info --base
 conda activate "%USERPROFILE%\miniconda3\envs\wpg"
 python -m winpygromacs check
@@ -144,7 +144,7 @@ installations. The smoke tests and production workflows run in WSL's Linux
 filesystem for performance. Do not commit large MD output to Git.
 
 - Generate a course assignment manifest: `python -m winpygromacs plan --out assignments.csv`.
-- Existing Argon verification (requires `/home/ellio/gromacs-work/argon/argon.tpr`): `python -m winpygromacs argon-test`.
+- Existing Argon verification (requires `$HOME/gromacs-work/argon/argon.tpr` in WSL): `python -m winpygromacs argon-test`.
 - Extract energies from an existing run: `python -m winpygromacs energy --run-dir /path/to/run --terms Potential Temperature`.
 
 ## Force-field parameter files

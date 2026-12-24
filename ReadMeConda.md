@@ -24,13 +24,13 @@ The output should be the path represented by `%USERPROFILE%\miniconda3`.
 
 ## Create the project environment
 
-Clone the WinPyGromacs repository with GitHub Desktop first. The main
+Clone the WinPyMD repository with GitHub Desktop first. The main
 [README](README.md) explains how to do that. In the Miniconda3 prompt, go to the
 repository folder. Check whether the `wpg` path already exists before creating
 the environment:
 
 ```bat
-cd /d "%USERPROFILE%\GitHub\WinPyGromacs"
+cd /d "%USERPROFILE%\GitHub\WinPyMD"
 conda env list
 ```
 

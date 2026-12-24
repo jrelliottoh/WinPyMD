@@ -11,6 +11,7 @@ from winpygromacs.mbar_scan import (
     KijMatrix,
     ParameterState,
     _analyze_mbar,
+    _calculate_excess_properties,
     _forcefield_with_kij,
     _parse_forcefield_parameters,
     _rerun_mdp_text,
@@ -105,6 +106,31 @@ class KijMatrixTests(unittest.TestCase):
             [("CH3_O", "T4P_OW")],
         )
 
+    def test_forcefield_applies_ch3_ch2_kij_across_methanol_and_octanol_sites(self):
+        atomtypes = _parse_forcefield_parameters(FORCEFIELD)
+        forcefield = _forcefield_with_kij(
+            FORCEFIELD,
+            atomtypes,
+            carbon_count={1, 8},
+            kij=KijMatrix(ch3_ch2=0.05),
+            has_water=False,
+        )
+        entries = [
+            line.split()
+            for line in forcefield.split("[ nonbond_params ]", 1)[1].splitlines()
+            if line.startswith("CH")
+        ]
+
+        self.assertEqual(
+            {(entry[0], entry[1]) for entry in entries},
+            {
+                ("CH3_O", "CH2_C"),
+                ("CH3_O", "CH2_O"),
+                ("CH3_C", "CH2_C"),
+                ("CH3_C", "CH2_O"),
+            },
+        )
+
     def test_forcefield_can_replace_its_generated_reference_kij(self):
         atomtypes = _parse_forcefield_parameters(FORCEFIELD)
         reference = _forcefield_with_kij(
@@ -155,9 +181,8 @@ class KijMatrixTests(unittest.TestCase):
         metadata = (
             "/home/student/run/system/replica-01",
             {},
-            SUPPORTED_COMPOUNDS[1102],
-            100,
-            100,
+            (SUPPORTED_COMPOUNDS[1102], SUPPORTED_COMPOUNDS[1921]),
+            (100, 100),
             reference,
         )
         output = StringIO()
@@ -178,9 +203,8 @@ class KijMatrixTests(unittest.TestCase):
         metadata = (
             "/home/student/run/system/replica-01",
             {},
-            SUPPORTED_COMPOUNDS[1101],
-            100,
-            100,
+            (SUPPORTED_COMPOUNDS[1101], SUPPORTED_COMPOUNDS[1921]),
+            (100, 100),
             KijMatrix(),
         )
         output = StringIO()
@@ -194,6 +218,57 @@ class KijMatrixTests(unittest.TestCase):
         self.assertEqual(result, KijMatrix(ch3_water=-0.02))
         user_input.assert_called_once_with("kij(CH3,H2O) [0]: ")
         self.assertIn("enter only kij(CH3,H2O)", output.getvalue())
+
+    def test_prompt_for_alcohol_mixture_without_water_only_requests_ch3_ch2(self):
+        metadata = (
+            "/home/student/run/system/replica-01",
+            {},
+            (SUPPORTED_COMPOUNDS[1101], SUPPORTED_COMPOUNDS[1105]),
+            (100, 100),
+            KijMatrix(),
+        )
+        with (
+            patch("winpygromacs.mbar_scan._replica_metadata", return_value=metadata),
+            patch("builtins.input", return_value="-0.02") as user_input,
+            redirect_stdout(StringIO()),
+        ):
+            result = prompt_kij_matrix(metadata[0])
+
+        self.assertEqual(result, KijMatrix(ch3_ch2=-0.02))
+        user_input.assert_called_once_with("kij(CH3,CH2) [0]: ")
+
+    def test_excess_properties_use_mole_fraction_and_independent_errors(self):
+        result = _calculate_excess_properties(
+            mole_fraction_1=0.4,
+            molecular_weight_1=32.0,
+            molecular_weight_2=74.0,
+            mixture_density=0.9,
+            mixture_density_se=0.001,
+            mixture_enthalpy=-35.0,
+            mixture_enthalpy_se=0.02,
+            pure_1={
+                "density_g_cm3": 0.8,
+                "density_se_g_cm3": 0.002,
+                "enthalpy_kJ_mol_molecule": -27.0,
+                "enthalpy_se_kJ_mol_molecule": 0.03,
+            },
+            pure_2={
+                "density_g_cm3": 1.0,
+                "density_se_g_cm3": 0.003,
+                "enthalpy_kJ_mol_molecule": -40.0,
+                "enthalpy_se_kJ_mol_molecule": 0.04,
+            },
+        )
+
+        expected_volume = (0.4 * 32.0 + 0.6 * 74.0) / 0.9 - 0.4 * 32.0 / 0.8 - 0.6 * 74.0
+        expected_enthalpy = -35.0 - 0.4 * -27.0 - 0.6 * -40.0
+        self.assertAlmostEqual(result["excess_molar_volume_cm3_mol"], expected_volume)
+        self.assertAlmostEqual(
+            result["excess_molar_enthalpy_kJ_mol"],
+            expected_enthalpy,
+        )
+        self.assertIsNotNone(result["excess_molar_volume_se_cm3_mol"])
+        self.assertIsNotNone(result["excess_molar_enthalpy_se_kJ_mol"])
 
     def test_mbar_analyzes_reference_and_kij_target(self):
         rng = np.random.default_rng(42)
