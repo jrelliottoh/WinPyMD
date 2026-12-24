@@ -1,8 +1,10 @@
 """Safe, argument-vector WSL and GROMACS invocation from Windows Python."""
+import ntpath
 import os
+import re
 import subprocess
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 GMX = "/usr/local/gromacs-avx2/bin/gmx"
 
@@ -39,6 +41,38 @@ def windows_path(linux_path):
     converted = invoke("wslpath", "-w", linux_path).stdout.strip()
     if not converted:
         raise RuntimeError(f"Could not convert WSL path to Windows: {linux_path}")
+    return converted
+
+
+def to_linux_path(path: str) -> str:
+    """Convert an absolute Windows path to a path usable by the default WSL distro."""
+    if not path or "\n" in path or "\r" in path:
+        raise ValueError("Path must be an absolute WSL/Linux or Windows path")
+    if PurePosixPath(path).is_absolute():
+        return path
+
+    wsl_unc = re.fullmatch(
+        r"\\\\wsl(?:\$|\.localhost)?\\([^\\]+)\\(.+)",
+        path,
+        flags=re.IGNORECASE,
+    )
+    if wsl_unc is not None:
+        distro, windows_subpath = wsl_unc.groups()
+        default_distro = invoke("printenv", "WSL_DISTRO_NAME").stdout.strip()
+        if not default_distro:
+            raise RuntimeError("Could not determine the default WSL distribution")
+        if distro.casefold() != default_distro.casefold():
+            raise ValueError(
+                f"Windows WSL path targets distro '{distro}', but commands run "
+                f"in the default distro '{default_distro}'"
+            )
+        return "/" + windows_subpath.replace("\\", "/")
+
+    if not ntpath.isabs(path):
+        raise ValueError("Path must be an absolute WSL/Linux or Windows path")
+    converted = invoke("wslpath", "-u", path.replace("\\", "/")).stdout.strip()
+    if not converted or not PurePosixPath(converted).is_absolute():
+        raise RuntimeError(f"Could not convert Windows path to WSL: {path}")
     return converted
 
 

@@ -2,6 +2,7 @@ import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from winpygromacs.__main__ import main
@@ -12,6 +13,7 @@ from winpygromacs.production import student_number_to_seed
 class LiquidRunCliTests(unittest.TestCase):
     def test_rerun_mode_prompts_kij_and_runs_saved_replica(self):
         run_dir = "/home/student/run/system/replica-01"
+        windows_run_dir = r"\\wsl$\Ubuntu\home\student\run\system\replica-01"
         kij = KijMatrix(0.01, 0.03, 0.04)
         with (
             patch.object(
@@ -21,12 +23,16 @@ class LiquidRunCliTests(unittest.TestCase):
                     "winpygromacs",
                     "LiqMix",
                     "--run-dir",
-                    run_dir,
+                    windows_run_dir,
                     "--threads",
                     "2",
                 ],
             ),
             patch("builtins.input", side_effect=["rerun"]),
+            patch(
+                "winpygromacs.wsl.to_linux_path",
+                return_value=run_dir,
+            ) as convert_path,
             patch(
                 "winpygromacs.mbar_scan.prompt_kij_matrix",
                 return_value=kij,
@@ -39,12 +45,44 @@ class LiquidRunCliTests(unittest.TestCase):
         ):
             main()
 
+        convert_path.assert_called_once_with(windows_run_dir)
         prompt_kij.assert_called_once_with(run_dir)
         rerun.assert_called_once_with(
             run_dir,
             kij,
             threads=2,
         )
+
+    def test_energy_cli_converts_windows_run_dir(self):
+        windows_run_dir = r"\\wsl$\Ubuntu\home\student\run"
+        linux_run_dir = "/home/student/run"
+        with (
+            patch.object(
+                sys,
+                "argv",
+                [
+                    "winpygromacs",
+                    "energy",
+                    "--run-dir",
+                    windows_run_dir,
+                    "--terms",
+                    "Potential",
+                ],
+            ),
+            patch(
+                "winpygromacs.wsl.to_linux_path",
+                return_value=linux_run_dir,
+            ) as convert_path,
+            patch(
+                "winpygromacs.wsl.extract_energy",
+                return_value=SimpleNamespace(stdout="", stderr=""),
+            ) as extract,
+            redirect_stdout(StringIO()),
+        ):
+            main()
+
+        convert_path.assert_called_once_with(windows_run_dir)
+        extract.assert_called_once_with(linux_run_dir, ["Potential"], "smoke")
 
     def test_interactive_binary_run_passes_composition_and_seed(self):
         output = StringIO()

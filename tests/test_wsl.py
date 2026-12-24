@@ -7,6 +7,53 @@ from winpygromacs import wsl
 
 
 class WslLiveInvocationTests(unittest.TestCase):
+    def test_to_linux_path_keeps_absolute_linux_path(self):
+        with patch("winpygromacs.wsl.invoke") as invoke:
+            path = wsl.to_linux_path("/home/student/run")
+
+        self.assertEqual(path, "/home/student/run")
+        invoke.assert_not_called()
+
+    def test_to_linux_path_converts_wsl_unc_path(self):
+        completed = subprocess.CompletedProcess(
+            ["wsl.exe", "--", "printenv", "WSL_DISTRO_NAME"],
+            0,
+            stdout="Ubuntu\n",
+            stderr="",
+        )
+        with patch("winpygromacs.wsl.invoke", return_value=completed) as invoke:
+            path = wsl.to_linux_path(r"\\wsl$\Ubuntu\home\student\run")
+
+        self.assertEqual(path, "/home/student/run")
+        invoke.assert_called_once_with("printenv", "WSL_DISTRO_NAME")
+
+    def test_to_linux_path_rejects_a_different_wsl_distro(self):
+        completed = subprocess.CompletedProcess(
+            ["wsl.exe", "--", "printenv", "WSL_DISTRO_NAME"],
+            0,
+            stdout="Ubuntu\n",
+            stderr="",
+        )
+        with (
+            patch("winpygromacs.wsl.invoke", return_value=completed),
+            self.assertRaisesRegex(ValueError, "default distro 'Ubuntu'"),
+        ):
+            wsl.to_linux_path(r"\\wsl$\Debian\home\student\run")
+
+    def test_to_linux_path_converts_a_drive_path_with_wslpath(self):
+        path = r"C:\Users\student\run"
+        completed = subprocess.CompletedProcess(
+            ["wsl.exe", "--", "wslpath", "-u", "C:/Users/student/run"],
+            0,
+            stdout="/mnt/c/Users/student/run\n",
+            stderr="",
+        )
+        with patch("winpygromacs.wsl.invoke", return_value=completed) as invoke:
+            converted = wsl.to_linux_path(path)
+
+        self.assertEqual(converted, "/mnt/c/Users/student/run")
+        invoke.assert_called_once_with("wslpath", "-u", "C:/Users/student/run")
+
     def test_windows_path_uses_wslpath(self):
         command = ["wsl.exe", "--", "wslpath", "-w", "/home/student/run"]
         completed = subprocess.CompletedProcess(

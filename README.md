@@ -162,10 +162,15 @@ H2O, with a zero diagonal. For alcohols with CH2 sites, enter the three
 upper-triangle values; the lower triangle is filled symmetrically. For
 methanol, only `kij(CH3,H2O)` is prompted because methanol has no CH2 sites.
 
-Run `python -m winpygromacs LiqMix`, choose `rerun`, and paste the absolute WSL
-replica directory when prompted. Copy it from a `Stage log saved at:` path by
-removing the final log filename; do not paste a Windows Explorer path. For
-example, values `0.01`, `0.03`, and `0.04` produce:
+Run `python -m winpygromacs LiqMix`, choose `rerun`, and paste the absolute
+replica directory when prompted. You can paste either its WSL/Linux path or the
+Windows Explorer path copied from a WSL share, such as
+`\\wsl.localhost\Ubuntu\home\student\gromacs-work\system\replica-01`; the app
+converts Windows paths for WSL internally. A WSL share path must refer to the
+default WSL distribution. The path must include both the system folder and
+`replica-NN`, not just the overall run-results folder. Remove the final log
+filename if copying from a `Stage log saved at:` path. For example, values
+`0.01`, `0.03`, and `0.04` produce:
 
 ```text
        CH3      CH2      H2O

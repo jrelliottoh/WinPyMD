@@ -163,10 +163,14 @@ def main():
     )
     liquid_run.add_argument(
         "--run-dir",
-        help="Absolute WSL replica directory; prompted for rerun mode if omitted",
+        help="Absolute WSL or Windows replica directory; prompted for rerun mode if omitted",
     )
     energy = sub.add_parser("energy", help="Extract selected .edr terms")
-    energy.add_argument("--run-dir", required=True, help="Absolute Linux path")
+    energy.add_argument(
+        "--run-dir",
+        required=True,
+        help="Absolute WSL/Linux or Windows path to the run directory",
+    )
     energy.add_argument("--prefix", default="smoke")
     energy.add_argument("--terms", nargs="+", required=True)
     lit = sub.add_parser("literature", help="Interpolate supplied reference data to weight fractions")
@@ -258,10 +262,11 @@ def main():
                     run_dir = a.run_dir
                     if run_dir is None:
                         run_dir = input(
-                            "Absolute WSL path to completed system/replica-NN: "
+                            "Absolute path to system/replica-NN (WSL/Linux or Windows): "
                         ).strip()
                     if not run_dir:
-                        raise ValueError("A completed WSL replica directory is required")
+                        raise ValueError("A completed replica directory is required")
+                    run_dir = wsl.to_linux_path(run_dir)
                     from .mbar_scan import prompt_kij_matrix, run_kij_mbar_rerun
 
                     target_kij = prompt_kij_matrix(run_dir)
@@ -426,7 +431,8 @@ def main():
             print("Review the summary and convergence before treating values as validated.")
             return
         else:
-            r = wsl.extract_energy(a.run_dir, a.terms, a.prefix)
+            run_dir = wsl.to_linux_path(a.run_dir)
+            r = wsl.extract_energy(run_dir, a.terms, a.prefix)
         print(r.stdout)
         print(r.stderr)
 

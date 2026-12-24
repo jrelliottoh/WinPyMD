@@ -52,7 +52,7 @@ def _replica_metadata(
         raise ValueError("--run-dir must be an absolute WSL/Linux path")
     match = re.fullmatch(r"replica-(\d+)", path.name)
     if match is None:
-        raise ValueError("--run-dir must point to a replica-NN directory")
+        raise ValueError("--run-dir must point to a system/replica-NN directory")
 
     system_name = path.parent.name
     replica_number = int(match.group(1))
