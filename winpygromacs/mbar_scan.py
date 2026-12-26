@@ -42,7 +42,10 @@ def prompt_kij_matrix(run_dir: str) -> KijMatrix:
     has_water = any(component.key == "water" for component in components)
     print("Reference Kij matrix:")
     print(format_kij_matrix(reference_kij))
-    print(f"Mixture: {metadata['components']}")
+    mixture_label = metadata.get("components") or " + ".join(
+        component.display_name for component in components
+    )
+    print(f"Mixture: {mixture_label}")
     candidate = _prompt_kij_values(
         carbon_counts,
         reference_kij,
