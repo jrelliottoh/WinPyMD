@@ -267,7 +267,11 @@ class LiquidRunCliTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["threads"], 4)
 
     def test_test_run_prompts_for_kij_in_alcohol_binary_mixture(self):
-        answers = ["test", *[""] * 7, "", "Y", "-0.03"]  # Accept the mixture warning.
+        answers = [
+            "test", *[""] * 7,
+            "",  # Press Enter to acknowledge the mixture warning.
+            "y", "-0.03",  # Change the Kij matrix and set CH3-CH2.
+        ]
         with (
             patch.object(
                 sys,
