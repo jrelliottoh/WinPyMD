@@ -17,6 +17,8 @@ __pycache__/
 *.backup
 /GROMACS Work.lnk
 /gromacs-work - Shortcut.lnk
+/SimSum-before-recovery-20261228.txt
+/SimSum.txt - Shortcut.lnk
 results/
 assignments.csv
 *_weight.csv

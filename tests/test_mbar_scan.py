@@ -3,6 +3,7 @@ import unittest
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import numpy as np
@@ -11,6 +12,10 @@ from winpygromacs.mbar_scan import (
     KijMatrix,
     ParameterState,
     _analyze_mbar,
+    _anchor_production,
+    _choice_index,
+    _saved_runs,
+    _summary_row,
     _calculate_excess_properties,
     _forcefield_with_kij,
     _parse_forcefield_parameters,
@@ -27,6 +32,34 @@ FORCEFIELD = (
     / "trappeua_tip4p2005"
     / "forcefield.itp"
 ).read_text(encoding="utf-8")
+
+
+class SavedRunTests(unittest.TestCase):
+    def test_enter_defaults_to_first_only_when_choices_exist(self):
+        with patch("builtins.input", side_effect=["", "", "p"]), redirect_stdout(StringIO()):
+            self.assertEqual(_choice_index(3), 0)
+            self.assertIsNone(_choice_index(0))
+
+    def test_archive_and_restore_by_folder_prefix(self):
+        with (
+            TemporaryDirectory() as root,
+            patch("winpygromacs.wsl.home_directory", return_value="/home/student"),
+            patch("winpygromacs.wsl.windows_path", return_value=root),
+        ):
+            active = Path(root) / "LiqMix-example"
+            archived = Path(root) / "86LiqMix-example"
+            (active / "water" / "replica-01").mkdir(parents=True)
+            (active / "system_summary.csv").touch()
+            (active / "replica_summary.csv").write_text(
+                "system,replica,component1_dippr_id,component2_dippr_id,temperature_K,pressure_MPa\n"
+                "water,1,1921,,298.15,0.1\n"
+            )
+            original = list(_saved_runs())
+            self.assertEqual(len(original), 1)
+            active.rename(archived)
+            self.assertEqual(list(_saved_runs()), [])
+            archived.rename(active)
+            self.assertEqual(list(_saved_runs()), original)
 
 
 class KijMatrixTests(unittest.TestCase):
@@ -236,6 +269,30 @@ class KijMatrixTests(unittest.TestCase):
 
         self.assertEqual(result, KijMatrix(ch3_ch2=-0.02))
         user_input.assert_called_once_with("kij(CH3,CH2) [0]: ")
+
+    def test_production_anchor_preserves_energy_and_volume_changes(self):
+        production = {"density_mean_kg_m3": "800",
+                      "enthalpy_mean_kJ_mol_molecule": "-36.74484708",
+                      "potential_mean_kJ_mol_molecule": "-45"}
+        ref = dict(density_g_cm3=1.0, density_se_g_cm3=0.001,
+                   enthalpy_kJ_mol_molecule=-36.732919, enthalpy_se_kJ_mol_molecule=0.006,
+                   potential_kJ_mol_molecule=-44, potential_se_kJ_mol_molecule=0.005)
+        target = dict(ref, density_g_cm3=1.25, enthalpy_kJ_mol_molecule=-36.747637,
+                      potential_kJ_mol_molecule=-44.1)
+        _anchor_production([ref, target], production, 20)
+        self.assertAlmostEqual(ref["enthalpy_kJ_mol_molecule"], -36.74484708)
+        self.assertAlmostEqual(target["enthalpy_kJ_mol_molecule"], -36.75956508)
+        self.assertAlmostEqual(target["potential_kJ_mol_molecule"], -45.1)
+        self.assertAlmostEqual(ref["volume_cm3_mol"], 25)
+        self.assertAlmostEqual(target["volume_cm3_mol"], 21)
+        self.assertAlmostEqual(target["density_g_cm3"], 20 / 21)
+        self.assertEqual(target["raw_mbar_density_g_cm3"], 1.25)
+        self.assertEqual(target["density_se_g_cm3"], "")
+        summary = _summary_row(target)
+        self.assertEqual(summary["V_cm3/mol"], "21.000000")
+        self.assertNotIn("density_g_cm3", summary)
+        self.assertNotIn("volume_cm3_mol", summary)
+        self.assertEqual(summary["raw_mbar_density_g_cm3"], 1.25)
 
     def test_excess_properties_use_mole_fraction_and_independent_errors(self):
         result = _calculate_excess_properties(

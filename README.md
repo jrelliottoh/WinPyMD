@@ -162,14 +162,28 @@ H2O, with a zero diagonal. For alcohols with CH2 sites, enter the three
 upper-triangle values; the lower triangle is filled symmetrically. For
 methanol, only `kij(CH3,H2O)` is prompted because methanol has no CH2 sites.
 
-Run `python -m winpygromacs LiqMix`, choose `rerun`, and paste the absolute
-replica directory when prompted. You can paste either its WSL/Linux path or the
-Windows Explorer path copied from a WSL share, such as
-`\\wsl.localhost\Ubuntu\home\student\gromacs-work\system\replica-01`; the app
-converts Windows paths for WSL internally. A WSL share path must refer to the
-default WSL distribution. The path must include both the system folder and
-`replica-NN`, not just the overall run-results folder. Remove the final log
-filename if copying from a `Stage log saved at:` path. For example, values
+Run `python -m winpygromacs LiqMix`, choose `rerun`, and enter the two
+DIPPR IDs in either order (e.g. 1102 for ethanol and 1921 for water).
+WinPyMD searches `~/gromacs-work/LiqMix-*` and lists each available combination of
+composition (wt% in the order entered), temperature (K), and pressure (MPa).
+Press Enter to accept choice 1 in any numbered rerun menu, or type another
+listed number. If multiple simulations share the selected conditions,
+choose a run from a second numbered menu. Kij values are listed in
+CH3-CH2, CH3-water, CH2-water order. After the Kij and thread prompts,
+choose each pure reference by number. Only runs matching the mixture's
+target temperature and pressure appear. Prefer production runs over
+short tests with zero complete 1 ns blocks.
+
+To archive a completed simulation, rename its top-level folder from
+`LiqMix-...` to `86LiqMix-...`. This hides it from the mixture and pure
+reference menus and excludes it from the next SimSum rebuild. Remove
+the `86` prefix to restore it. Leave the files inside unchanged.
+
+To use a replica elsewhere, type `P` at a selection prompt and enter its
+absolute WSL or Windows directory ending in `system/replica-NN`.
+The `--run-dir` option still bypasses mixture selection.
+
+For example, values
 `0.01`, `0.03`, and `0.04` produce:
 
 ```text
@@ -183,9 +197,20 @@ For methanol, the CH3–CH2 and CH2–water kij values remain zero and are not
 prompted. Earlier production summaries without Kij columns are interpreted as
 Lorentz–Berthelot references (all kij values zero).
 
+For enthalpy, potential energy and molar volume, reruns add the MBAR
+change (target minus reference) to the selected replica's production
+average. Volume uses molar mass divided by mean density, as in SimSum.
+The console displays V and its change in cm³/mol. The rerun summary uses
+the same `V_cm3/mol` column and six decimal places as SimSum. Excess properties use
+these adjusted mixture values and the selected pure references.
+`mbar_summary.csv` retains the original estimates and standard errors in
+`raw_mbar_` columns. Adjusted and excess standard errors are blank because
+the production average and MBAR change share frames and their covariance
+is unknown.
+
 Rerun mode uses GROMACS `mdrun -rerun` and PyMBAR; it does not generate new
-dynamics. Results are saved beside the source replica in an `mbar-kij-*`
-directory, including the reference and requested matrices, reweighted density,
+dynamics. Results are saved inside the source replica in a `Rerun-*`
+directory, including the reference and requested matrices, reweighted molar volume,
 enthalpy, potential energy, free-energy differences, and overlap/effective
 sample diagnostics. Poor overlap or low effective sample size means new
 simulations at the altered parameters are needed; do not treat such
@@ -390,6 +415,44 @@ replica, waits for `prod.log` to appear, then displays recent lines and follows
 updates. Pressing Ctrl+C in the monitoring window stops only the monitor, not
 the simulation. Keep the original simulation terminal open and the laptop
 awake.
+
+### Summarize completed LiqMix runs
+
+Double-click `SimSumUpdate.bat` for one update. From a Windows prompt in
+this repository, run `SimSumUpdate.bat --watch` to refresh every minute
+until Ctrl+C. Open `~/gromacs-work/SimSum.txt` in WSL or import it into Excel
+as tab-separated text. Each refresh rebuilds the table from
+`LiqMix-*/replica_summary.csv`, one row per replica. Keep those folders
+to retain history. New pure runs also update earlier mixtures.
+
+SimSum lists LiqMix rows first, followed by one row per changed state in
+each replica's `Rerun-*/mbar_summary.csv`. It also reads older `mbar-kij-*`
+and `mbar-epsilon-*` folders. Prefix a rerun folder with `86` to hide just
+that analysis. Archiving the parent LiqMix folder hides all its reruns.
+
+The `ns_or_ESS%` column shows complete 1 ns blocks for simulations. For
+rows marked `rerun` in the seed column it shows MBAR effective sample size
+as a percentage of selected frames. Low percentages indicate that few
+frames carry most of the weight. The notes column lists parameter changes
+from the reference. SimSum applies the MBAR changes to production means
+and uses the same pure references as the production rows, which can differ
+from those chosen interactively.
+
+For H (kJ/mol) and V (cm³/mol), the excess is the mixture value minus
+the mole-fraction-weighted pure values at matching target T and P.
+Mole fractions use molecule counts. V uses molar mass divided by mean
+density. Each pure reference averages qualifying runs equally. Runs with
+at least one complete 1 ns block take precedence. If only shorter runs
+exist, the status flags the provisional result. Missing references give
+`NA`. Check that runs use compatible force fields. Older summaries without
+Kij fields show `NA` in those columns.
+
+`H_GMX` is the recorded liquid enthalpy. To calculate H−Hig, supply
+`~/gromacs-work/ideal_gas.csv` with header
+`temperature_K,dippr_id,Hig_kJ_mol` and one row per temperature and
+compound using the same energy convention as the liquid simulation.
+Without these inputs H−Hig is `NA`. The ideal-gas terms cancel in excess
+enthalpy, so that calculation needs only liquid runs.
 
 For compatibility, `liquid-run` remains an alias for `LiqMix`, and
 `liquid-production` remains an alias for `liquid-batch`.

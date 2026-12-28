@@ -6,11 +6,42 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from winpygromacs.__main__ import main
-from winpygromacs.mbar_scan import KijMatrix
+from winpygromacs.mbar_scan import KijMatrix, prompt_saved_mixture, prompt_excess_reference_paths
 from winpygromacs.production import student_number_to_seed
 
 
 class LiquidRunCliTests(unittest.TestCase):
+    def test_rerun_menu_matches_in_either_order_and_filters_references(self):
+        from winpygromacs.production import resolve_compound
+
+        saved = [
+            ((1101, 1921), 300, 1, {}, "/other"),
+            ((1102, 1921), 300, 1, {"weight_percent_component1": "30"}, "/first"),
+            ((1921, 1102), 300, 1, {"weight_percent_component1": "70"}, "/second"),
+            ((1921, 1102), 300, 2, {"weight_percent_component1": "70"}, "/pressure"),
+            ((1102, 1921), 310, 1, {"weight_percent_component1": "30"}, "/temp"),
+            ((1102, 1921), 300, 1, {"weight_percent_component1": "60"}, "/other-wt"),
+            ((1102,), 301, 1, {}, "/wrong-temperature"),
+            ((1102,), 300, 1, {"complete_1ns_blocks": "0"}, "/short"),
+            ((1102,), 300, 1, {"complete_1ns_blocks": "10"}, "/ethanol"),
+            ((1921,), 300, 2, {}, "/wrong-pressure"),
+            ((1921,), 300, 1, {}, "/water"),
+        ]
+        metadata = {"temperature_K": "300", "pressure_MPa": "1"}
+        compounds = (resolve_compound(1102), resolve_compound(1921))
+        with (
+            patch("winpygromacs.mbar_scan._saved_runs", return_value=saved),
+            patch("winpygromacs.mbar_scan._replica_metadata",
+                  return_value=("/second", metadata, compounds, (), KijMatrix())),
+            patch("builtins.input", side_effect=["1921", "1102", "bad", "0", "5", "2", "2", "", ""]),
+            redirect_stdout(StringIO()) as output,
+        ):
+            self.assertEqual(prompt_saved_mixture(), "/second")
+            self.assertIn("2. 70.000000 | 30.000000 | 300 | 1 | 2", output.getvalue())
+            self.assertIn("3. 70.000000 | 30.000000 | 300 | 2 | 1", output.getvalue())
+            self.assertIn("4. 70.000000 | 30.000000 | 310 | 1 | 1", output.getvalue())
+            self.assertEqual(prompt_excess_reference_paths("/second"), ("/ethanol", "/water"))
+
     def test_rerun_mode_prompts_kij_and_runs_saved_replica(self):
         run_dir = "/home/student/run/system/replica-01"
         windows_run_dir = r"\\wsl$\Ubuntu\home\student\run\system\replica-01"
@@ -236,7 +267,7 @@ class LiquidRunCliTests(unittest.TestCase):
         self.assertEqual(run.call_args.kwargs["threads"], 4)
 
     def test_test_run_prompts_for_kij_in_alcohol_binary_mixture(self):
-        answers = ["test", "", "", "", "", "", "", "", "Y", "-0.03"]
+        answers = ["test", *[""] * 7, "", "Y", "-0.03"]  # Accept the mixture warning.
         with (
             patch.object(
                 sys,

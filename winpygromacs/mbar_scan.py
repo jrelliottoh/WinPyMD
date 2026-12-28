@@ -5,7 +5,8 @@ import math
 import re
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import PurePosixPath
+from decimal import Decimal
+from pathlib import Path, PurePosixPath
 import numpy as np
 
 from . import wsl
@@ -33,7 +34,7 @@ class ParameterState:
 
 
 def prompt_kij_matrix(run_dir: str) -> KijMatrix:
-    _, metadata, components, _, reference_kij = _replica_metadata(run_dir)
+    _, _, components, _, reference_kij = _replica_metadata(run_dir)
     carbon_counts = {
         component.carbon_count
         for component in components
@@ -42,7 +43,7 @@ def prompt_kij_matrix(run_dir: str) -> KijMatrix:
     has_water = any(component.key == "water" for component in components)
     print("Reference Kij matrix:")
     print(format_kij_matrix(reference_kij))
-    print(f"Mixture: {metadata['components']}")
+    print("Mixture:", " + ".join(c.display_name for c in components))
     candidate = _prompt_kij_values(
         carbon_counts,
         reference_kij,
@@ -53,19 +54,134 @@ def prompt_kij_matrix(run_dir: str) -> KijMatrix:
     return candidate
 
 
+def _trajectory_files(has_water):
+    required_files = [
+        "prod.xtc",
+        "prod.edr",
+        "prod.gro",
+        "prod.mdp",
+        "topol.top",
+        "forcefield.itp",
+        "alcohols.itp",
+    ]
+    if has_water:
+        required_files.append("tip4p2005.itp")
+    return required_files
+
+
+def _saved_runs():
+    linux = PurePosixPath(wsl.home_directory()) / "gromacs-work"
+    root = Path(wsl.windows_path(str(linux)))
+    for summary in sorted(root.glob("LiqMix-*/replica_summary.csv"), reverse=True):
+        try:
+            with summary.open(encoding="utf-8-sig", newline="") as stream:
+                for row in csv.DictReader(stream):
+                    ids = tuple(int(row[k]) for k in
+                                ("component1_dippr_id", "component2_dippr_id") if row[k])
+                    folder = summary.parent / row["system"] / f"replica-{int(row['replica']):02d}"
+                    if not folder.is_dir():
+                        continue
+                    if len(ids) == 2:
+                        if not all((folder / f).is_file() for f in _trajectory_files(1921 in ids)):
+                            continue
+                    elif not (summary.parent / "system_summary.csv").is_file():
+                        continue
+                    if len(ids) == 2:
+                        weight = float(row["weight_percent_component1"])
+                        if not 0 <= weight <= 100:
+                            continue
+                    t, p = float(row["temperature_K"]), float(row["pressure_MPa"])
+                    path = linux / folder.relative_to(root).as_posix()
+                    yield ids, t, p, row, str(path)
+        except (OSError, csv.Error, ValueError, KeyError, TypeError) as exc:
+            print(f"Skipping unreadable summary {summary.parent.name}: {exc}")
+
+
+def _choice_index(count):
+    if not count:
+        print("No matching completed runs found in ~/gromacs-work.")
+    prompt = "Choice number [1] (or P for a replica path): " if count else "Enter P for a replica path: "
+    while True:
+        answer = input(prompt).strip()
+        if count and not answer:
+            return 0
+        if answer.lower() == "p":
+            return None
+        if answer.isdecimal() and 1 <= int(answer) <= count:
+            return int(answer) - 1
+        if count:
+            print("Enter a listed number or P.")
+
+
+def _choose_run(label, choices):
+    print(f"Available {label} runs:")
+    for i, (ids, t, p, row, path) in enumerate(choices, 1):
+        source = PurePosixPath(path)
+        detail = ""
+        if len(ids) == 2:
+            kij = ", ".join(row.get(k) or "0" for k in
+                            ("kij_ch3_ch2", "kij_ch3_water", "kij_ch2_water"))
+            detail = (f"{row.get('weight_percent_component1', '?')} wt% "
+                      f"{resolve_compound(ids[0]).display_name}, Kij ({kij}), ")
+        print(f"  {i}. {t:g} K, {p:g} MPa, {detail}"
+              f"{row.get('complete_1ns_blocks', '?')} complete 1 ns blocks, "
+              f"seed {row.get('seed', '?')} [{source.parent.parent.name}/{source.name}]")
+    index = _choice_index(len(choices))
+    if index is None:
+        return wsl.to_linux_path(input("Replica directory: ").strip())
+    return choices[index][-1]
+
+
+def prompt_saved_mixture(first=None, second=None):
+    print("Supported compounds:", ", ".join(
+        f"{c.dippr_id} ({c.display_name})" for c in SUPPORTED_COMPOUNDS.values()))
+    first = first or int(input("First compound DIPPR ID: ").strip())
+    second = second or int(input("Second compound DIPPR ID: ").strip())
+    names = [resolve_compound(i).display_name for i in (first, second)]
+    if first == second:
+        raise ValueError("A rerun requires two different compounds")
+    groups = {}
+    for run in _saved_runs():
+        ids, t, p, row, _ = run
+        if set(ids) != {first, second}:
+            continue
+        weight = Decimal(row["weight_percent_component1"])
+        if ids[0] != first:
+            weight = 100 - weight
+        groups.setdefault((weight, t, p), []).append(run)
+
+    conditions = sorted(groups)
+    print(f"Available conditions for {names[0]} + {names[1]}")
+    if conditions:
+        print(f"  #  {names[0]} wt% | {names[1]} wt% | T (K) | P (MPa) | Runs")
+    for i, (weight, t, p) in enumerate(conditions, 1):
+        print(f"  {i}. {weight:.6f} | {100-weight:.6f} | {t:.10g} | {p:.10g} | "
+              f"{len(groups[weight, t, p])}")
+    index = _choice_index(len(conditions))
+    if index is None:
+        return wsl.to_linux_path(input("Replica directory: ").strip())
+    matches = groups[conditions[index]]
+    if len(matches) == 1:
+        return matches[0][-1]
+    return _choose_run(" + ".join(names), matches)
+
+
 def prompt_excess_reference_paths(run_dir: str) -> tuple[str, str]:
-    _, _, components, _, _ = _replica_metadata(run_dir)
+    _, metadata, components, _, _ = _replica_metadata(run_dir)
+    t = float(metadata["temperature_K"])
+    p = float(metadata["pressure_MPa"])
+    saved = list(_saved_runs())
     paths = []
     for component in components:
-        path = input(
-            f"Absolute path to pure {component.display_name} system/replica-NN: "
-        ).strip()
-        if not path:
-            raise ValueError(
-                f"A pure {component.display_name} reference run is required "
-                "to calculate mixture excess properties"
-            )
-        paths.append(wsl.to_linux_path(path))
+        choices = [
+            run for run in saved if run[0] == (component.dippr_id,)
+            and math.isclose(run[1], t, rel_tol=0, abs_tol=1e-6)
+            and math.isclose(run[2], p, rel_tol=0, abs_tol=1e-8)
+        ]
+        # Keep newest first for ties, but prefer longer production references.
+        choices.sort(key=lambda run: int(run[3].get("complete_1ns_blocks") or 0),
+                     reverse=True)
+        paths.append(_choose_run(f"pure {component.display_name} at {t:g} K, {p:g} MPa", choices))
     return paths[0], paths[1]
 
 
@@ -586,6 +702,48 @@ def _write_mixture_excess(
     )
 
 
+def _anchor_production(rows, production, molar_mass):
+    """Apply paired MBAR changes to the selected replica's full production means."""
+    rho = float(production["density_mean_kg_m3"]) / 1000
+    means = {
+        "enthalpy": float(production["enthalpy_mean_kJ_mol_molecule"]),
+        "potential": float(production["potential_mean_kJ_mol_molecule"]),
+    }
+    reference = rows[0].copy()
+    for row in rows:
+        for prop, unit in (("density", "g_cm3"), ("enthalpy", "kJ_mol_molecule"),
+                           ("potential", "kJ_mol_molecule")):
+            key = f"{prop}_{unit}"
+            se = f"{prop}_se_{unit}"
+            row["raw_mbar_" + key] = row[key]
+            row["raw_mbar_" + se] = row[se]
+            # The paired change and production mean share frames.
+            row[se] = ""
+            if prop == "density":
+                dv = molar_mass / row[key] - molar_mass / reference[key]
+                volume = molar_mass / rho + dv
+                if not math.isfinite(volume) or volume <= 0:
+                    raise ValueError("Invalid anchored molar volume")
+                row["delta_volume_cm3_mol"] = dv
+                row["volume_cm3_mol"] = volume
+                row[key] = molar_mass / volume
+            else:
+                delta = row[key] - reference[key]
+                row[f"delta_{key}"] = delta
+                row[key] = means[prop] + delta
+
+
+def _summary_row(row):
+    """Use SimSum's molar volume column while retaining raw MBAR diagnostics."""
+    summary = {}
+    for key, value in row.items():
+        if key == "density_g_cm3":
+            summary["V_cm3/mol"] = f"{row['volume_cm3_mol']:.6f}"
+        elif key not in ("density_se_g_cm3", "volume_cm3_mol"):
+            summary[key] = value
+    return summary
+
+
 def run_kij_mbar_rerun(
     run_dir: str,
     target_kij: KijMatrix,
@@ -612,9 +770,9 @@ def run_kij_mbar_rerun(
     target_kij.validate(None if has_ch2_sites else 1)
     if target_kij == reference_kij:
         raise ValueError("The entered Kij matrix matches the reference; no rerun is needed")
+    _, _, mixture_row, _ = _read_replica_summary_row(run_dir)
     if pure_reference_run_dirs is None:
         pure_references = None
-        mixture_row = None
         print(
             "Pure-component references were not provided; mixture excess "
             "properties will not be calculated.",
@@ -632,23 +790,12 @@ def run_kij_mbar_rerun(
             )
             for component, reference_dir in zip(components, pure_reference_run_dirs)
         )
-        _, _, mixture_row, _ = _read_replica_summary_row(run_dir)
     states = (
         ParameterState("reference", reference_kij),
         ParameterState("rerun", target_kij),
     )
     root = PurePosixPath(run_dir)
-    required_files = [
-        "prod.xtc",
-        "prod.edr",
-        "prod.gro",
-        "prod.mdp",
-        "topol.top",
-        "forcefield.itp",
-        "alcohols.itp",
-    ]
-    if has_water:
-        required_files.append("tip4p2005.itp")
+    required_files = _trajectory_files(has_water)
     for filename in required_files:
         wsl.invoke("test", "-f", f"{run_dir}/{filename}")
 
@@ -658,7 +805,7 @@ def run_kij_mbar_rerun(
 
     analysis_dir = str(
         root
-        / f"mbar-kij-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}"
+        / f"Rerun-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}"
     )
     wsl.invoke("mkdir", "-p", analysis_dir)
     print(f"MBAR results (WSL): {analysis_dir}", flush=True)
@@ -786,28 +933,29 @@ def run_kij_mbar_rerun(
         sum(component_counts),
         states,
     )
-    fields = list(rows[0])
+    _anchor_production(rows, mixture_row, total_mass_g_per_mol / sum(component_counts))
+    print("Enthalpy, potential and molar volume use production means plus MBAR changes.")
+    summary_rows = [_summary_row(row) for row in rows]
+    fields = list(summary_rows[0])
     summary_text = io.StringIO()
     writer = csv.DictWriter(summary_text, fieldnames=fields, lineterminator="\n")
     writer.writeheader()
-    writer.writerows(rows)
+    writer.writerows(summary_rows)
     wsl.invoke(
         "tee",
         f"{analysis_dir}/mbar_summary.csv",
         input_text=summary_text.getvalue(),
     )
-    if pure_references is not None and mixture_row is not None:
+    if pure_references is not None:
         target_row = rows[1]
         excess = _calculate_excess_properties(
             mole_fraction_1=component_counts[0] / sum(component_counts),
             molecular_weight_1=MW[components[0].key],
             molecular_weight_2=MW[components[1].key],
             mixture_density=float(target_row["density_g_cm3"]),
-            mixture_density_se=float(target_row["density_se_g_cm3"]),
+            mixture_density_se=None,
             mixture_enthalpy=float(target_row["enthalpy_kJ_mol_molecule"]),
-            mixture_enthalpy_se=float(
-                target_row["enthalpy_se_kJ_mol_molecule"]
-            ),
+            mixture_enthalpy_se=None,
             pure_1=pure_references[0],
             pure_2=pure_references[1],
         )
@@ -850,8 +998,10 @@ def run_kij_mbar_rerun(
             f"{row['state']} (kij CH3-CH2={row['kij_ch3_ch2']:.4f}, "
             f"CH3-H2O={row['kij_ch3_water']:.4f}, "
             f"CH2-H2O={row['kij_ch2_water']:.4f}): "
-            f"density={row['density_g_cm3']:.6f} g/cm^3; "
-            f"enthalpy={row['enthalpy_kJ_mol_molecule']:.6f} kJ/mol molecule; "
+            f"V={row['volume_cm3_mol']:.6f} cm^3/mol; "
+            f"delta V={row['delta_volume_cm3_mol']:+.6f} cm^3/mol; "
+            f"enthalpy={row['enthalpy_kJ_mol_molecule']:.6f} kJ/mol; "
+            f"delta H={row['delta_enthalpy_kJ_mol_molecule']:+.6f} kJ/mol; "
             f"ESS={row['effective_samples']:.1f}/"
             f"{int(diagnostics['uncorrelated_frames'])} "
             f"({row['effective_sample_fraction']:.1%})",

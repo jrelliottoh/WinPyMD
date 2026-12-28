@@ -163,7 +163,7 @@ def main():
     )
     liquid_run.add_argument(
         "--run-dir",
-        help="Absolute WSL or Windows replica directory; prompted for rerun mode if omitted",
+        help="Absolute WSL or Windows replica directory; omit to browse saved mixtures",
     )
     energy = sub.add_parser("energy", help="Extract selected .edr terms")
     energy.add_argument(
@@ -259,20 +259,17 @@ def main():
                     raise ValueError("GROMACS CPU thread count must be at least 1")
                 run_type = _prompt_run_type()
                 if run_type == "rerun":
-                    run_dir = a.run_dir
-                    if run_dir is None:
-                        run_dir = input(
-                            "Absolute path to system/replica-NN (WSL/Linux or Windows): "
-                        ).strip()
-                    if not run_dir:
-                        raise ValueError("A completed replica directory is required")
-                    run_dir = wsl.to_linux_path(run_dir)
                     from .mbar_scan import (
                         prompt_excess_reference_paths,
                         prompt_kij_matrix,
+                        prompt_saved_mixture,
                         run_kij_mbar_rerun,
                     )
 
+                    run_dir = (
+                        wsl.to_linux_path(a.run_dir) if a.run_dir
+                        else prompt_saved_mixture(a.component1_id, a.component2_id)
+                    )
                     target_kij = prompt_kij_matrix(run_dir)
                     threads = a.threads
                     if threads is None:
